@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
 import { AppError } from '../utils/AppError';
+import { prisma } from '../lib/prisma';
 import type { AuthenticatedRequest } from './auth.middleware';
 
 export function requireOwner(
@@ -145,13 +146,25 @@ export function requireRoles(...roles: string[]) {
 }
 
 export function requirePermission(permission: string) {
-  return (req: AuthenticatedRequest, _res: Response, next: NextFunction): void => {
+  return async (req: AuthenticatedRequest, _res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) {
       return next(new AppError('Authentication required.', 401, 'NOT_AUTHENTICATED'));
     }
     const rolePerms = ROLE_DEFAULT_PERMISSIONS[req.user.role] || [];
     if (rolePerms.includes('*') || rolePerms.includes(permission)) {
       return next();
+    }
+    try {
+      const staff = await prisma.staffMember.findFirst({
+        where: { userId: req.user.id, isActive: true },
+        select: { permissions: true },
+      });
+      const customPerms = Array.isArray(staff?.permissions) ? (staff.permissions as string[]) : [];
+      if (customPerms.includes('*') || customPerms.includes(permission)) {
+        return next();
+      }
+    } catch {
+      // ignore lookup error and fall through to 403
     }
     return next(
       new AppError(

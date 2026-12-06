@@ -8,16 +8,18 @@ export async function resolveRmsRestaurant(req: AuthenticatedRequest) {
     throw new AppError('Authentication required.', 401, 'NOT_AUTHENTICATED');
   }
 
-  const headerRestId =
-    (req.headers['x-restaurant-id'] as string) ||
+  const explicitRestId =
     (req.query?.restaurantId as string) ||
     (req.body?.restaurantId as string);
+  const headerRestId =
+    (req.headers['x-restaurant-id'] as string) ||
+    explicitRestId;
 
   // Staff roles assigned to a restaurant via kitchenRestaurantId or StaffMember
   if (user.role !== 'RESTAURANT_OWNER' && user.role !== 'SUPER_ADMIN') {
     const assignedId = user.kitchenRestaurantId;
     if (assignedId) {
-      if (headerRestId && headerRestId !== assignedId) {
+      if (explicitRestId && explicitRestId !== assignedId) {
         throw new AppError('Access denied to another restaurant.', 403, 'TENANT_ISOLATION');
       }
       const rest = await prisma.restaurant.findFirst({
@@ -30,7 +32,7 @@ export async function resolveRmsRestaurant(req: AuthenticatedRequest) {
       where: { userId: user.id, isActive: true },
     });
     if (staff) {
-      if (headerRestId && headerRestId !== staff.restaurantId) {
+      if (explicitRestId && explicitRestId !== staff.restaurantId) {
         throw new AppError('Access denied to another restaurant.', 403, 'TENANT_ISOLATION');
       }
       const rest = await prisma.restaurant.findFirst({
@@ -50,7 +52,7 @@ export async function resolveRmsRestaurant(req: AuthenticatedRequest) {
         : { id: headerRestId, ownerId: user.id, deletedAt: null };
     const preferred = await prisma.restaurant.findFirst({ where: whereClause });
     if (preferred) return preferred;
-    if (user.role !== 'SUPER_ADMIN') {
+    if (explicitRestId && user.role !== 'SUPER_ADMIN') {
       throw new AppError('Access denied to this restaurant.', 403, 'TENANT_ISOLATION');
     }
   }
