@@ -108,7 +108,13 @@ export function AdminSettingsPage() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: async () => { await api.put('/admin/config', config); },
+    mutationFn: async () => {
+      await api.put('/admin/config', {
+        ...config,
+        commissionRate: Number.isFinite(config.commissionRate) ? config.commissionRate : 0,
+        gstRate: Number.isFinite(config.gstRate) ? config.gstRate : 0,
+      });
+    },
     onSuccess: () => { toast.success('Settings saved!'); qc.invalidateQueries({ queryKey: ['admin-config'] }); },
     onError: () => toast.error('Failed to save settings'),
   });
@@ -147,8 +153,8 @@ export function AdminSettingsPage() {
                   <label className="text-sm font-medium text-muted-foreground mb-1.5 block">Commission Rate (%)</label>
                   <div className="relative">
                     <Percent className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                    <input type="number" value={config.commissionRate ?? ''} min={0} max={100}
-                      onChange={(e) => setConfig(c => ({ ...c, commissionRate: parseFloat(e.target.value) }))}
+                    <input type="number" value={Number.isFinite(config.commissionRate) ? config.commissionRate : ''} min={0} max={100}
+                      onChange={(e) => setConfig(c => ({ ...c, commissionRate: e.target.value === '' ? Number.NaN : parseFloat(e.target.value) }))}
                       className="w-full pl-9 pr-4 py-2.5 bg-muted/30 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
                   </div>
@@ -157,8 +163,8 @@ export function AdminSettingsPage() {
                   <label className="text-sm font-medium text-muted-foreground mb-1.5 block">GST Rate (%)</label>
                   <div className="relative">
                     <Percent className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                    <input type="number" value={config.gstRate ?? ''} min={0} max={100}
-                      onChange={(e) => setConfig(c => ({ ...c, gstRate: parseFloat(e.target.value) }))}
+                    <input type="number" value={Number.isFinite(config.gstRate) ? config.gstRate : ''} min={0} max={100}
+                      onChange={(e) => setConfig(c => ({ ...c, gstRate: e.target.value === '' ? Number.NaN : parseFloat(e.target.value) }))}
                       className="w-full pl-9 pr-4 py-2.5 bg-muted/30 border border-border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
                   </div>

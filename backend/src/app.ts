@@ -28,6 +28,7 @@ import paymentRoutes from './routes/payment.routes';
 import saasRoutes from './routes/saas.routes';
 import tableSessionRoutes from './routes/tableSession.routes';
 import waiterRequestRoutes from './routes/waiterRequest.routes';
+import rmsRoutes from './routes/rms.routes';
 import { getSocketServer } from './services/socket.service';
 
 const app = express();
@@ -187,6 +188,7 @@ app.use('/api/waiter-requests', waiterRequestRoutes);
 app.use(`${API}/waiter-requests`, waiterRequestRoutes);
 app.use(`${API}/saas`, saasRoutes);
 app.use(`${API}/webhooks`, webhookRoutes);
+app.use(`${API}/rms`, rmsRoutes);
 
 // ── 404 Handler ───────────────────────────────────────────────
 app.use((_req, res) => {

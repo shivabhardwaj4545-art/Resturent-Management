@@ -189,10 +189,10 @@ export function CustomerAlertModal({ data, onClose }: CustomerAlertModalProps) {
                     data.onAction?.();
                     onClose();
                   }}
-                  className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 text-white font-display font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/25 active:scale-98 transition-all flex items-center justify-center gap-1.5 min-h-[44px]"
+                  className="flex-1 py-3.5 px-3 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 text-white font-display font-bold text-xs sm:text-sm shadow-lg shadow-amber-500/25 active:scale-98 transition-all flex items-center justify-center gap-1.5 min-h-[44px] whitespace-nowrap"
                 >
-                  <Star className="w-4 h-4 fill-white text-white" />
-                  <span>{data.actionLabel || 'Rate & Review'}</span>
+                  <Star className="w-4 h-4 fill-white text-white shrink-0" />
+                  <span>{(data.actionLabel || 'Rate & Review').replace(/^⭐\s*/, '')}</span>
                 </button>
               ) : (
                 <Link

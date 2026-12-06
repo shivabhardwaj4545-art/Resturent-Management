@@ -1162,6 +1162,7 @@ export async function getOrders(req: AuthenticatedRequest, res: Response, next: 
           user: { select: { name: true, phone: true, email: true } },
           items: { include: { menuItem: { select: { name: true } } } },
           address: true,
+          paymentSplits: true,
         },
       }),
       prisma.order.count({ where }),
@@ -2542,18 +2543,21 @@ export async function getOwnerSubscription(req: AuthenticatedRequest, res: Respo
         (!s.isActive || new Date(s.expiresAt) <= now)
     );
 
-    // Exclude hotel-specific plans (only keep restaurant subscriptions)
+    // Exclude hotel-specific and dual plans (strictly restaurant plans only)
     let filteredPlans = plans.filter(
-      (p) => p.platformType !== 'HOTEL' && !p.name.toLowerCase().includes('hotel')
+      (p) => p.platformType === 'RESTAURANT' && !p.name.toLowerCase().includes('hotel') && !p.name.toLowerCase().includes('dual')
     );
 
-    if (hadCompletedTrial && !activeFreeTrial && !pendingTrialSub) {
-      // Rule 3: After one month, remove ALL free trial plans completely for this restaurant!
+    // If restaurant has any trial history (active, pending, or past/expired), remove free trial plans completely
+    const hasAnyTrialHistory = subscriptions.some(
+      (s) => s.paymentStatus === 'FREE_TRIAL' ||
+        s.paymentStatus === 'TRIAL_PENDING' ||
+        s.paymentMethod === 'FREE_TRIAL' ||
+        (s.plan?.price === 0 && s.amount === 0)
+    );
+
+    if (hasAnyTrialHistory) {
       filteredPlans = filteredPlans.filter((p) => p.price > 0);
-    } else if (activeFreeTrial || pendingTrialSub) {
-      // Rule 2: Once any free trial is taken/requested, the other two free trials are disabled and removed!
-      const chosenTrialPlanId = (activeFreeTrial || pendingTrialSub)!.planId;
-      filteredPlans = filteredPlans.filter((p) => p.price > 0 || p.id === chosenTrialPlanId);
     }
 
     res.json({
@@ -2610,17 +2614,12 @@ export async function buyOwnerSubscription(req: AuthenticatedRequest, res: Respo
     const days = parseInt(String(durationInDays), 10) || 30;
     const months = days === 365 ? 12 : Math.max(1, Math.round(days / 30));
 
-    // Dynamic duration pricing with volume savings
+    // Duration pricing: exact multiples (1 mo: 1499, 3 mo: 4497, 6 mo: 8994, 1 yr: 17988)
     let totalPrice = effectiveMonthlyPrice * months;
-    if (effectiveMonthlyPrice > 0) {
-      if (days === 90) totalPrice = Math.round(effectiveMonthlyPrice * 3 * 0.95); // 5% discount
-      else if (days === 180) totalPrice = Math.round(effectiveMonthlyPrice * 6 * 0.90); // 10% discount
-      else if (days === 365) totalPrice = Math.round(effectiveMonthlyPrice * 12 * 0.85); // 15% discount
-    }
 
     const now = new Date();
 
-    // ── Free Tier Logic: Requires Admin Approval ──
+    // ── Free Tier Logic: 1 Month (30 Days) Free Trial (Claimable Once) ──
     if (plan.price === 0 || totalPrice === 0) {
       // Check existing trial records for this restaurant
       const existingTrials = await prisma.restaurantSubscription.findMany({
@@ -2637,79 +2636,63 @@ export async function buyOwnerSubscription(req: AuthenticatedRequest, res: Respo
 
       if (hasTrialHistory) {
         throw new AppError(
-          'This restaurant has already requested or completed its free trial. Free trials can only be activated once and cannot be renewed.',
+          'This restaurant has already claimed its free trial. Free trials can only be activated once and cannot be renewed.',
           400,
           'TRIAL_ALREADY_USED'
         );
       }
 
-      // Free trial is strictly 30 days (1 month), activated by ADMIN side
+      // Free trial is strictly 30 days (1 month)
       const trialDurationDays = 30;
       const trialExpiresAt = new Date(now.getTime() + trialDurationDays * 24 * 60 * 60 * 1000);
 
-      const pendingSub = await prisma.restaurantSubscription.create({
+      // Deactivate any previous active subscriptions
+      await prisma.restaurantSubscription.updateMany({
+        where: { restaurantId: restaurant.id, isActive: true },
+        data: { isActive: false },
+      });
+
+      const freeTrialSub = await prisma.restaurantSubscription.create({
         data: {
           restaurantId: restaurant.id,
           planId,
           startsAt: now,
           expiresAt: trialExpiresAt,
-          isActive: false, // Inactive until Admin approval
+          isActive: true,
           amount: 0,
-          paymentStatus: 'TRIAL_PENDING',
+          paymentStatus: 'FREE_TRIAL',
           paymentMethod: 'FREE_TRIAL',
         },
         include: { plan: true },
       });
 
-      // Notify Admins about the request
-      const adminUsers = await prisma.user.findMany({
-        where: { role: 'SUPER_ADMIN', deletedAt: null },
-        select: { id: true },
+      // Activate restaurant immediately for 30 days
+      await prisma.restaurant.update({
+        where: { id: restaurant.id },
+        data: {
+          isSuspended: false,
+          isOpen: true,
+          platformType: 'RESTAURANT',
+        },
       });
-
-      for (const adm of adminUsers) {
-        await prisma.notification.create({
-          data: {
-            userId: adm.id,
-            type: 'FREE_TRIAL_REQUESTED',
-            title: '⏳ New Free Trial Request',
-            message: `${restaurant.name} has requested activation of free trial: ${plan.name}. Please review and approve in Subscriptions.`,
-          },
-        }).catch(() => { });
-
-        emitNotification(adm.id, {
-          type: 'FREE_TRIAL_REQUESTED',
-          title: '⏳ New Free Trial Request',
-          message: `${restaurant.name} requested activation of ${plan.name}.`,
-          createdAt: new Date().toISOString(),
-        });
-      }
 
       // Notify Owner
       await prisma.notification.create({
         data: {
           restaurantId: restaurant.id,
           userId: req.user!.id,
-          type: 'FREE_TRIAL_REQUESTED',
-          title: '⏳ Free Trial Request Submitted',
-          message: `Your request for ${plan.name} has been sent to Admin. It will be activated for 30 days once approved by admin!`,
+          type: 'SUBSCRIPTION_ACTIVATED',
+          title: '🎉 Free Trial Activated',
+          message: `Your 30-day free trial for ${plan.name} has been activated! Your digital restaurant is open and ready for orders.`,
         },
       }).catch(() => { });
-
-      emitNotification(req.user!.id, {
-        type: 'FREE_TRIAL_REQUESTED',
-        title: '⏳ Free Trial Request Submitted',
-        message: `Your request for ${plan.name} has been sent to Admin. It will be activated for 30 days once approved!`,
-        createdAt: new Date().toISOString(),
-      });
 
       res.json({
         success: true,
         data: {
-          subscription: pendingSub,
-          isTrialPending: true,
+          subscription: freeTrialSub,
         },
-        message: `Free trial request for "${plan.name}" submitted! It will be activated once approved by the administrator.`,
+        message: `Free trial for "${plan.name}" (30 days) activated successfully! 🎉`,
       });
       return;
     }
@@ -2838,12 +2821,8 @@ export async function createOwnerSubscriptionOrder(req: AuthenticatedRequest, re
     const days = parseInt(String(durationInDays), 10) || 30;
     const months = days === 365 ? 12 : Math.max(1, Math.round(days / 30));
 
+    // Duration pricing: exact multiples (1 mo: 1499, 3 mo: 4497, 6 mo: 8994, 1 yr: 17988)
     let totalPrice = effectiveMonthlyPrice * months;
-    if (effectiveMonthlyPrice > 0) {
-      if (days === 90) totalPrice = Math.round(effectiveMonthlyPrice * 3 * 0.95);
-      else if (days === 180) totalPrice = Math.round(effectiveMonthlyPrice * 6 * 0.90);
-      else if (days === 365) totalPrice = Math.round(effectiveMonthlyPrice * 12 * 0.85);
-    }
 
     const keyId = process.env.RAZORPAY_KEY_ID || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_test_placeholder';
     const keySecret = process.env.RAZORPAY_KEY_SECRET || 'secret_placeholder';
@@ -3025,12 +3004,8 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
     const days = parseInt(String(durationInDays), 10) || 30;
     const months = days === 365 ? 12 : Math.max(1, Math.round(days / 30));
 
+    // Duration pricing: exact multiples (1 mo: 1499, 3 mo: 4497, 6 mo: 8994, 1 yr: 17988)
     let totalPrice = pendingSub?.amount ?? (effectiveMonthlyPrice * months);
-    if (!pendingSub && effectiveMonthlyPrice > 0) {
-      if (days === 90) totalPrice = Math.round(effectiveMonthlyPrice * 3 * 0.95);
-      else if (days === 180) totalPrice = Math.round(effectiveMonthlyPrice * 6 * 0.90);
-      else if (days === 365) totalPrice = Math.round(effectiveMonthlyPrice * 12 * 0.85);
-    }
 
     // Verify signature if standard Razorpay keys available
     const keySecret = process.env.RAZORPAY_KEY_SECRET;

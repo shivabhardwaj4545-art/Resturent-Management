@@ -22,6 +22,10 @@ import {
   BellRing,
   ChevronDown,
   Check,
+  Calculator,
+  Package,
+  Wallet,
+  Plug,
 } from 'lucide-react';
 import { useAuthStore } from '@/store/auth.store';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -30,16 +34,27 @@ import { toast } from 'sonner';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getImageUrl } from '@/lib/image';
 
-export const OWNER_NAV_ITEMS = [
+export const OWNER_NAV_ITEMS: Array<{
+  key: string;
+  label: string;
+  icon: any;
+  href: string;
+  newTab?: boolean;
+}> = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/owner/dashboard' },
+  { key: 'pos', label: 'POS Terminal', icon: Calculator, href: '/owner/pos', newTab: true },
+  { key: 'kds', label: 'Kitchen KDS', icon: ChefHat, href: '/owner/kds', newTab: true },
   { key: 'table-sessions', label: 'Table Sessions', icon: Users, href: '/owner/table-sessions' },
   { key: 'table-clearance', label: 'Table Clearance', icon: Sparkles, href: '/owner/table-clearance' },
   { key: 'waiter-requests', label: 'Waiter Requests', icon: BellRing, href: '/owner/waiter-requests' },
   { key: 'menu', label: 'Menu', icon: UtensilsCrossed, href: '/owner/menu' },
+  { key: 'inventory', label: 'Inventory & Recipes', icon: Package, href: '/owner/inventory' },
   { key: 'orders', label: 'Orders', icon: ShoppingBag, href: '/owner/orders' },
   { key: 'coupons', label: 'Coupons', icon: Tag, href: '/owner/coupons' },
   { key: 'reviews', label: 'Reviews', icon: Star, href: '/owner/reviews' },
   { key: 'analytics', label: 'Analytics', icon: BarChart3, href: '/owner/analytics' },
+  { key: 'finance', label: 'Finance & Reports', icon: Wallet, href: '/owner/finance' },
+  { key: 'integrations', label: 'Printers & Integrations', icon: Plug, href: '/owner/integrations' },
   { key: 'subscription', label: 'Subscription', icon: CreditCard, href: '/owner/subscription' },
   { key: 'customize', label: 'Customize', icon: Palette, href: '/owner/customize' },
   { key: 'settings', label: 'Settings', icon: Settings, href: '/owner/settings' },
@@ -272,6 +287,8 @@ export function OwnerSidebar({ mobileOpen = false, onMobileClose }: OwnerSidebar
               <Link
                 key={item.href}
                 href={item.href}
+                target={item.newTab ? '_blank' : undefined}
+                rel={item.newTab ? 'noopener noreferrer' : undefined}
                 onClick={onMobileClose}
                 className={`flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-bold transition-all ${
                   isActive

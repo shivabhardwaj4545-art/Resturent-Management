@@ -31,11 +31,16 @@ const TABS_LIST = [
 
 const AVAILABLE_SIDE_TABS = [
   { key: 'dashboard', label: 'Dashboard Overview', desc: 'Real-time sales, order stats & analytics summaries', icon: BarChart3 },
+  { key: 'pos', label: 'POS Terminal', desc: 'Fast billing, KOT & multi-tender payment terminal', icon: CreditCard },
+  { key: 'kds', label: 'Kitchen KDS', desc: 'Real-time station-wise Kitchen Display System', icon: ChefHat },
   { key: 'menu', label: 'Menu Management', desc: 'Categories, food items, add-ons & prices', icon: Store },
+  { key: 'inventory', label: 'Inventory & Recipes', desc: 'Raw materials, recipes, food cost & suppliers', icon: ShoppingBag },
   { key: 'orders', label: 'Live Orders', desc: 'Active order lifecycle, checkout status & history', icon: ShoppingBag },
   { key: 'coupons', label: 'Coupons & Promo Codes', desc: 'Discount vouchers, min spend & usage limits', icon: Tag },
   { key: 'reviews', label: 'Customer Reviews', desc: 'Ratings, feedback & guest testimonials', icon: Star },
   { key: 'analytics', label: 'Advanced Analytics', desc: 'Revenue breakdowns, popular items & customer metrics', icon: TrendingUp },
+  { key: 'finance', label: 'Finance & Reports', desc: 'Expenses, cash register shifts & exportable reports', icon: IndianRupee },
+  { key: 'integrations', label: 'Printers & Integrations', desc: 'Thermal/KOT printers & third-party APIs', icon: Printer },
   { key: 'subscription', label: 'Subscription & Plans', desc: 'Allows restaurant owner to view and subscribe to billing plans', icon: CreditCard },
   { key: 'customize', label: 'Themes & Branding', desc: 'Theme colors, banner, logo & layout templates', icon: Palette },
   { key: 'settings', label: 'Store & Payment Settings', desc: 'Operating hours, UPI IDs, QR codes & bank details', icon: Settings },

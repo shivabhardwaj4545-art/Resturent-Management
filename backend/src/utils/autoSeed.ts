@@ -104,7 +104,7 @@ export async function ensureDatabaseSeeded(): Promise<void> {
         name: 'Free Trial (Restaurant)',
         price: 0,
         platformType: 'RESTAURANT',
-        features: { qrCodes: 15, maxOrders: 500, maxMenuItems: 60, aiEnabled: true, analyticsEnabled: true, callWaiterEnabled: true, roomServiceEnabled: false, trialDays: 14 },
+        features: { qrCodes: 15, maxOrders: 500, maxMenuItems: 60, aiEnabled: true, analyticsEnabled: true, callWaiterEnabled: true, roomServiceEnabled: false, trialDays: 30 },
       },
       // 2. PAID TIER (Restaurant)
       {
@@ -118,7 +118,7 @@ export async function ensureDatabaseSeeded(): Promise<void> {
         name: 'Restaurant Enterprise',
         price: 3999,
         platformType: 'RESTAURANT',
-        features: { qrCodes: -1, maxOrders: -1, maxMenuItems: -1, aiEnabled: true, analyticsEnabled: true, callWaiterEnabled: true, roomServiceEnabled: false, customDomain: true, customBranding: true, multiBranch: true, dedicatedManager: true, prioritySupport: true, customIntegrations: true, isCustomizable: true },
+        features: { qrCodes: -1, maxOrders: -1, maxMenuItems: -1, aiEnabled: true, analyticsEnabled: true, callWaiterEnabled: true, roomServiceEnabled: false, customBranding: true, dedicatedManager: true, prioritySupport: true, customIntegrations: true, isCustomizable: true },
       },
     ];
 
@@ -130,7 +130,7 @@ export async function ensureDatabaseSeeded(): Promise<void> {
       if (!existingPlan) {
         await prisma.subscriptionPlan.create({
           data: p as any,
-        }).catch(() => {});
+        }).catch(() => { });
       } else {
         await prisma.subscriptionPlan.update({
           where: { id: existingPlan.id },
@@ -139,7 +139,7 @@ export async function ensureDatabaseSeeded(): Promise<void> {
             platformType: p.platformType,
             features: p.features,
           } as any,
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 

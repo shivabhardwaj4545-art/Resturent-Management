@@ -73,7 +73,7 @@ function getServiceTypeInfo(type: string) {
 
 export default function WaiterRequestsPage() {
   const router = useRouter();
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated, accessToken } = useAuthStore();
   const queryClient = useQueryClient();
 
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -107,35 +107,49 @@ export default function WaiterRequestsPage() {
 
   // Real-time socket listener
   useEffect(() => {
+    const restId = typeof window !== 'undefined'
+      ? localStorage.getItem('owner_active_restaurant_id') || user?.restaurantId
+      : user?.restaurantId;
+
     const socket = io(getSocketUrl(), {
+      auth: { token: accessToken },
       transports: ['websocket', 'polling'],
       withCredentials: true,
     });
 
     socket.on('connect', () => {
-      if (user?.restaurantId) {
-        socket.emit('join-restaurant', user.restaurantId);
+      if (restId) {
+        socket.emit('join:restaurant', restId);
+      }
+      if (user?.id) {
+        socket.emit('join:user', user.id);
       }
     });
 
-    socket.on('waiter-call', () => {
+    const refresh = () => {
       queryClient.invalidateQueries({ queryKey: ['owner-waiter-requests'] });
+    };
+
+    socket.on('waiter-call', () => {
+      refresh();
       toast.info('New waiter call received from table!');
     });
 
     socket.on('waiter:called', () => {
-      queryClient.invalidateQueries({ queryKey: ['owner-waiter-requests'] });
+      refresh();
       toast.info('Customer requested assistance at table!');
     });
 
-    socket.on('table:session:update', () => {
-      queryClient.invalidateQueries({ queryKey: ['owner-waiter-requests'] });
-    });
+    socket.on('waiter:responded', refresh);
+    socket.on('waiter:dismissed', refresh);
+    socket.on('waiter_request_updated', refresh);
+    socket.on('table:session:update', refresh);
+    socket.on('table_session_updated', refresh);
 
     return () => {
       socket.disconnect();
     };
-  }, [user?.restaurantId, queryClient]);
+  }, [user?.restaurantId, user?.id, accessToken, queryClient]);
 
   // Acknowledge mutation
   const acknowledgeMutation = useMutation({
@@ -212,7 +226,7 @@ export default function WaiterRequestsPage() {
       />
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
+      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         {/* Header */}
         <header className="h-16 px-4 md:px-6 bg-white dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between shrink-0 z-10">
           <div className="flex items-center gap-3">

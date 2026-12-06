@@ -50,6 +50,7 @@ export interface BillPrintOptions {
     discount?: number;
     total: number;
     verificationCode?: string | null;
+    paymentSplits?: Array<{ method: string; amount: number }>;
     items?: BillItem[];
   };
   restaurant: BillRestaurantInfo;
@@ -92,8 +93,24 @@ export function generateBillHtml(options: BillPrintOptions): string {
     ? formatTableLabel(order.tableNumber)
     : 'Dine-In';
 
+  const formatSplitMethod = (m: string) => {
+    const up = String(m || '').toUpperCase();
+    if (up === 'CASH') return 'Cash';
+    if (up === 'UPI' || up === 'COUNTER_UPI') return 'UPI';
+    if (up === 'CREDIT_CARD' || up === 'DEBIT_CARD' || up === 'CARD') return 'Card';
+    if (up === 'WALLET') return 'Wallet';
+    if (up === 'GATEWAY' || up === 'RAZORPAY') return 'Online';
+    return m;
+  };
+
   const paymentMethodLabel =
-    order.paymentMethod === 'RAZORPAY'
+    order.paymentSplits && order.paymentSplits.length > 1
+      ? order.paymentSplits
+          .map((sp) => `${formatSplitMethod(sp.method)} (₹${Number(sp.amount || 0).toFixed(2)})`)
+          .join(' + ')
+      : order.paymentSplits && order.paymentSplits.length === 1
+      ? formatSplitMethod(order.paymentSplits[0].method)
+      : order.paymentMethod === 'RAZORPAY'
       ? 'Online / UPI'
       : order.paymentMethod === 'WALLET'
       ? 'Wallet'
@@ -101,7 +118,7 @@ export function generateBillHtml(options: BillPrintOptions): string {
       ? 'Cash / UPI to Waiter'
       : order.paymentMethod === 'CASH'
       ? 'Cash on Counter'
-      : 'Counter Settle';
+      : order.paymentMethod || 'Counter Settle';
 
   const isPaid = order.paymentStatus === 'PAID';
 

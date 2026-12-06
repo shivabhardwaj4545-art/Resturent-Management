@@ -125,7 +125,6 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
   if (features.aiEnabled) labels.push('AI Menu Upselling & Suggestions');
   if (features.analyticsEnabled) labels.push('Real-Time Analytics & Reports');
   if (features.customBranding) labels.push('Custom Logo & Theme Branding');
-  if (features.customDomain) labels.push('Custom Domain & White-Label Portal');
   if (features.prioritySupport) labels.push('24/7 Priority Support & SLA');
   if (features.dedicatedManager) labels.push('Dedicated Account Manager');
   if (features.isCustomizable) labels.push('Fully Customizable Plan & Quotas');
@@ -134,7 +133,8 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
     if ([
       'qrCodes', 'maxOrders', 'maxMenuItems', 'callWaiterEnabled',
       'roomServiceEnabled', 'aiEnabled', 'analyticsEnabled', 'customBranding',
-      'customDomain', 'prioritySupport', 'dedicatedManager', 'isCustomizable',
+      'customDomain', 'multiBranch', 'multiBranchEnabled', 'customDomainEnabled',
+      'prioritySupport', 'dedicatedManager', 'isCustomizable',
       'trialDays', 'platformType'
     ].includes(k)) {
       return;

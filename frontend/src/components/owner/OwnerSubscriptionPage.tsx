@@ -93,7 +93,6 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
   if (features.aiEnabled) labels.push('AI Menu Upselling & Suggestions');
   if (features.analyticsEnabled) labels.push('Real-Time Analytics & Reports');
   if (features.customBranding) labels.push('Custom Logo & Theme Branding');
-  if (features.customDomain) labels.push('Custom Domain & White-Label Portal');
   if (features.prioritySupport) labels.push('24/7 Priority Support & SLA');
   if (features.dedicatedManager) labels.push('Dedicated Account Manager');
   if (features.isCustomizable) labels.push('Fully Customizable Plan & Quotas');
@@ -102,7 +101,8 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
     if ([
       'qrCodes', 'maxOrders', 'maxMenuItems', 'callWaiterEnabled',
       'roomServiceEnabled', 'aiEnabled', 'analyticsEnabled', 'customBranding',
-      'customDomain', 'prioritySupport', 'dedicatedManager', 'isCustomizable',
+      'customDomain', 'multiBranch', 'multiBranchEnabled', 'customDomainEnabled',
+      'prioritySupport', 'dedicatedManager', 'isCustomizable',
       'trialDays', 'platformType'
     ].includes(k)) {
       return;
@@ -128,49 +128,27 @@ export function OwnerSubscriptionPage() {
     amount: number;
   } | null>(null);
   const [enterpriseConfig, setEnterpriseConfig] = useState<{
-    platformType: 'RESTAURANT' | 'HOTEL' | 'DUAL';
+    platformType: 'RESTAURANT';
     tables: number;
     rooms: number;
     maxOrders: number;
-    multiBranch: boolean;
-    customDomain: boolean;
     dedicatedManager: boolean;
   }>({
     platformType: 'RESTAURANT',
     tables: 30,
     rooms: 0,
     maxOrders: 10000,
-    multiBranch: true,
-    customDomain: true,
     dedicatedManager: true,
   });
 
-  // Dynamic Enterprise Pricing Calculation
-  // - For Restaurant: capacity is calculated ONLY for tables (20 included in base)
-  // - For Hotel: capacity is calculated ONLY for rooms (20 included in base)
-  // - For Dual: capacity is calculated for BOTH tables + rooms (Double base fee: Restaurant + Hotel)
+  // Dynamic Enterprise Pricing Calculation (Restaurant Only)
   const calculateEnterprisePricing = (config: typeof enterpriseConfig) => {
-    const isDual = config.platformType === 'DUAL';
-    const isHotel = config.platformType === 'HOTEL';
-    const isRestaurant = config.platformType === 'RESTAURANT';
+    // Base fee: ₹2,499
+    const basePrice = 2499;
 
-    // Base fee: ₹2,499 for single, ₹4,998 for dual (restaurant + hotel)
-    const basePrice = isDual ? 4998 : 2499;
-
-    let tablesCost = 0;
-    let roomsCost = 0;
-
-    // For Restaurant & Dual: tables capacity calculation
-    if (isRestaurant || isDual) {
-      const extraTables = Math.max(0, config.tables - 20);
-      tablesCost = extraTables * 25; // ₹25 per extra table / month
-    }
-
-    // For Hotel & Dual: rooms capacity calculation
-    if (isHotel || isDual) {
-      const extraRooms = Math.max(0, config.rooms - 20);
-      roomsCost = extraRooms * 25; // ₹25 per extra room / month
-    }
+    // Extra tables capacity beyond 20 included in base
+    const extraTables = Math.max(0, config.tables - 20);
+    const tablesCost = extraTables * 25; // ₹25 per extra table / month
 
     // Orders volume
     let ordersCost = 0;
@@ -181,16 +159,14 @@ export function OwnerSubscriptionPage() {
 
     // Optional enterprise add-ons
     let addonsCost = 0;
-    if (config.multiBranch) addonsCost += 799;
-    if (config.customDomain) addonsCost += 499;
     if (config.dedicatedManager) addonsCost += 699;
 
-    const monthlyTotal = basePrice + tablesCost + roomsCost + ordersCost + addonsCost;
+    const monthlyTotal = basePrice + tablesCost + ordersCost + addonsCost;
 
     return {
       basePrice,
       tablesCost,
-      roomsCost,
+      roomsCost: 0,
       ordersCost,
       addonsCost,
       monthlyTotal,
@@ -270,6 +246,9 @@ export function OwnerSubscriptionPage() {
       qc.invalidateQueries({ queryKey: ['owner-restaurant-layout'] });
       qc.invalidateQueries({ queryKey: ['owner-restaurant'] });
       refetch();
+      setTimeout(() => {
+        window.location.href = '/owner/dashboard';
+      }, 1200);
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Payment verification failed. Please check with your payment provider or contact support.');
@@ -339,6 +318,9 @@ export function OwnerSubscriptionPage() {
       qc.invalidateQueries({ queryKey: ['owner-restaurant-layout'] });
       qc.invalidateQueries({ queryKey: ['owner-restaurant'] });
       refetch();
+      setTimeout(() => {
+        window.location.href = '/owner/dashboard';
+      }, 1200);
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.message || 'Failed to complete subscription purchase.');
@@ -358,9 +340,9 @@ export function OwnerSubscriptionPage() {
   const getPlanPriceForDuration = (basePrice: number, duration: number) => {
     if (basePrice <= 0) return 0;
     if (duration === 30) return basePrice;
-    if (duration === 90) return Math.round(basePrice * 3 * 0.95); // 5% discount
-    if (duration === 180) return Math.round(basePrice * 6 * 0.90); // 10% discount
-    if (duration === 365) return Math.round(basePrice * 12 * 0.85); // 15% discount
+    if (duration === 90) return basePrice * 3;
+    if (duration === 180) return basePrice * 6;
+    if (duration === 365) return basePrice * 12;
     const months = Math.max(1, Math.round(duration / 30));
     return basePrice * months;
   };
@@ -724,7 +706,7 @@ export function OwnerSubscriptionPage() {
               {/* Platform category selector tabs */}
               <div className="flex items-center gap-1.5 flex-wrap">
                 {(() => {
-                  const freePlansCount = data?.plans?.filter((p) => p.price === 0 && p.platformType !== 'HOTEL' && !p.name.toLowerCase().includes('hotel')).length || 0;
+                  const freePlansCount = data?.plans?.filter((p) => p.price === 0 && p.platformType === 'RESTAURANT' && !p.name.toLowerCase().includes('hotel') && !p.name.toLowerCase().includes('dual')).length || 0;
                   const tabs = [
                     { id: 'ALL', label: 'All Plans' },
                     ...(freePlansCount > 0 ? [{ id: 'FREE', label: `🎁 Free Trial` }] : []),
@@ -736,11 +718,10 @@ export function OwnerSubscriptionPage() {
                       key={cat.id}
                       type="button"
                       onClick={() => setSelectedPlatformFilter(cat.id as any)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                        selectedPlatformFilter === cat.id
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${selectedPlatformFilter === cat.id
                           ? 'bg-primary text-primary-foreground shadow-sm'
                           : 'bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40'
-                      }`}
+                        }`}
                     >
                       {cat.label}
                     </button>
@@ -759,8 +740,8 @@ export function OwnerSubscriptionPage() {
               <div className="grid md:grid-cols-3 gap-6 items-stretch">
                 {data?.plans
                   ?.filter((plan) => {
-                    // Completely exclude hotel plans
-                    if (plan.platformType === 'HOTEL' || plan.name.toLowerCase().includes('hotel')) return false;
+                    // Strictly exclude hotel and dual plans (pure restaurant only)
+                    if (plan.platformType !== 'RESTAURANT' || plan.name.toLowerCase().includes('hotel') || plan.name.toLowerCase().includes('dual')) return false;
                     const isFree = plan.price === 0;
                     const isEnt = plan.name.toLowerCase().includes('enterprise');
                     if (selectedPlatformFilter === 'FREE') return isFree;
@@ -769,263 +750,228 @@ export function OwnerSubscriptionPage() {
                     return true;
                   })
                   ?.map((plan) => {
-                  const isCurrentPlan = activeSub?.planId === plan.id && activeSub.isActive;
-                  const isFree = plan.price === 0;
-                  const isEnterprise = plan.name.toLowerCase().includes('enterprise');
-                  const isDual = plan.platformType === 'DUAL';
-                  const isHighlighted = isEnterprise || (isDual && !isFree) || plan.name.toLowerCase().includes('pro');
+                    const isCurrentPlan = activeSub?.planId === plan.id && activeSub.isActive;
+                    const isFree = plan.price === 0;
+                    const isEnterprise = plan.name.toLowerCase().includes('enterprise');
+                    const isHighlighted = isEnterprise || plan.name.toLowerCase().includes('pro');
 
-                  // Normalize features list using formatPlanFeatures
-                  const features = formatPlanFeatures(plan.features, plan.platformType, plan.name);
-                  const duration = selectedDuration[plan.id] || 30;
+                    // Normalize features list using formatPlanFeatures
+                    const features = formatPlanFeatures(plan.features, plan.platformType, plan.name);
+                    const duration = selectedDuration[plan.id] || 30;
 
-                  return (
-                    <motion.div
-                      key={plan.id}
-                      initial={{ opacity: 0, y: 15 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className={`rounded-3xl p-6 sm:p-7 flex flex-col justify-between transition-all relative overflow-hidden border shadow-sm ${
-                        isEnterprise
-                          ? 'bg-card border-indigo-500/50 ring-2 ring-indigo-500/20 shadow-lg shadow-indigo-500/10'
-                          : isHighlighted
-                          ? 'bg-card border-primary ring-2 ring-primary/20 shadow-lg shadow-primary/5'
-                          : 'bg-card border-border hover:border-primary/40'
-                      }`}
-                    >
-                      {isEnterprise ? (
-                        <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm flex items-center gap-1">
-                          <Sparkles className="w-2.5 h-2.5" />
-                          Customizable
-                        </div>
-                      ) : isFree && data?.trialStatus?.hasPendingTrial && data?.trialStatus?.trialPlanId === plan.id ? (
-                        <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm flex items-center gap-1">
-                          <Clock className="w-2.5 h-2.5" />
-                          Approval Pending
-                        </div>
-                      ) : isFree && isCurrentPlan ? (
-                        <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm flex items-center gap-1">
-                          <CheckCircle2 className="w-2.5 h-2.5" />
-                          Active Free Trial
-                        </div>
-                      ) : isDual && !isFree ? (
-                        <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">
-                          2x Dual Value
-                        </div>
-                      ) : isHighlighted ? (
-                        <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-extrabold uppercase tracking-wider shadow-sm">
-                          Recommended
-                        </div>
-                      ) : null}
+                    return (
+                      <motion.div
+                        key={plan.id}
+                        initial={{ opacity: 0, y: 15 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`rounded-3xl p-6 sm:p-7 flex flex-col justify-between transition-all relative overflow-hidden border shadow-sm ${isEnterprise
+                            ? 'bg-card border-indigo-500/50 ring-2 ring-indigo-500/20 shadow-lg shadow-indigo-500/10'
+                            : isHighlighted
+                              ? 'bg-card border-primary ring-2 ring-primary/20 shadow-lg shadow-primary/5'
+                              : 'bg-card border-border hover:border-primary/40'
+                          }`}
+                      >
+                        {isEnterprise ? (
+                          <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm flex items-center gap-1">
+                            <Sparkles className="w-2.5 h-2.5" />
+                            Customizable
+                          </div>
+                        ) : isFree && isCurrentPlan ? (
+                          <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm flex items-center gap-1">
+                            <CheckCircle2 className="w-2.5 h-2.5" />
+                            Active Free Trial
+                          </div>
+                        ) : isHighlighted ? (
+                          <div className="absolute top-4 right-4 px-2.5 py-0.5 rounded-full bg-primary text-primary-foreground text-[10px] font-extrabold uppercase tracking-wider shadow-sm">
+                            RECOMMENDED
+                          </div>
+                        ) : null}
 
-                      <div>
-                        <div className="mb-4">
-                          {isEnterprise ? (
-                            enterpriseConfig.platformType === 'DUAL' ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 mb-2">
-                                🌟 Dual Custom Tier (Tables + Rooms)
+                        <div>
+                          <div className="mb-4">
+                            {isEnterprise ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 border border-indigo-500/30 mb-2">
+                                🏢 Restaurant Enterprise Tier
                               </span>
-                            ) : enterpriseConfig.platformType === 'HOTEL' ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-500 border border-blue-500/30 mb-2">
-                                🏨 Hotel Custom Tier (Rooms Only)
+                            ) : isFree ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-400 border border-purple-500/30 mb-2">
+                                🎁 1 Month Free Trial
                               </span>
                             ) : (
                               <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 mb-2">
-                                🍽️ Restaurant Custom Tier (Tables Only)
+                                🍽️ Restaurant Pro
                               </span>
-                            )
-                          ) : plan.platformType === 'DUAL' ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-500 border border-amber-500/30 mb-2">
-                              🌟 Dual Plan (Restaurant + Hotel)
-                            </span>
-                          ) : plan.platformType === 'HOTEL' ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-blue-500/15 text-blue-500 border border-blue-500/30 mb-2">
-                              🏨 Hotel Only
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 mb-2">
-                              🍽️ Restaurant
-                            </span>
-                          )}
-                          <h3 className="font-display font-extrabold text-xl text-foreground">{plan.name}</h3>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {isEnterprise
-                              ? `Custom configured for ${
-                                  enterpriseConfig.platformType === 'DUAL'
-                                    ? `Dual (${enterpriseConfig.tables} tables & ${enterpriseConfig.rooms} rooms)`
-                                    : enterpriseConfig.platformType === 'HOTEL'
-                                    ? `Hotel (${enterpriseConfig.rooms} rooms)`
-                                    : `Restaurant (${enterpriseConfig.tables} tables)`
-                                } with dynamic scale pricing.`
-                              : isDual && !isFree
-                              ? 'Combined 2x suite: Includes both dine-in tables + hotel room service ordering.'
-                              : plan.platformType === 'DUAL'
-                              ? 'All-in-one suite: dine-in tables, table waiter calling + hotel room service.'
-                              : plan.platformType === 'HOTEL'
-                              ? 'Complete hotel suite: room QR ordering & room service calling.'
-                              : plan.price === 0
-                              ? 'Essential features to get started'
-                              : 'Designed to accelerate growing restaurants & cafes'}
-                          </p>
-                        </div>
+                            )}
+                            <h3 className="font-display font-extrabold text-xl text-foreground">{plan.name}</h3>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              {isEnterprise
+                                ? `Custom configured for ${enterpriseConfig.tables} tables with high-volume order processing.`
+                                : plan.price === 0
+                                  ? '1 month full-feature free trial to get your restaurant up and running.'
+                                  : 'Designed to accelerate growing restaurants & cafes'}
+                            </p>
+                          </div>
 
-                        {/* Price */}
-                        {(() => {
-                          const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
-                          const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-                          const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
-                          const monthsCount = duration === 365 ? 12 : Math.max(1, Math.round(duration / 30));
-                          return (
-                            <div className="my-5 pb-5 border-b border-border">
-                              <div className="flex items-baseline gap-1.5 flex-wrap">
-                                <span className="text-3xl sm:text-4xl font-black font-display text-foreground transition-all">
-                                  ₹{totalPrice.toLocaleString('en-IN')}
-                                </span>
-                                <span className="text-xs text-muted-foreground font-semibold">
-                                  / {getDurationLabel(duration)} ({duration} days)
+                          {/* Price */}
+                          {(() => {
+                            const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
+                            const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
+                            const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
+                            const monthsCount = duration === 365 ? 12 : Math.max(1, Math.round(duration / 30));
+                            return (
+                              <div className="my-5 pb-5 border-b border-border">
+                                <div className="flex items-baseline gap-1.5 flex-wrap">
+                                  <span className="text-3xl sm:text-4xl font-black font-display text-foreground transition-all">
+                                    ₹{totalPrice.toLocaleString('en-IN')}
+                                  </span>
+                                  <span className="text-xs text-muted-foreground font-semibold">
+                                    / {getDurationLabel(duration)} ({duration} days)
+                                  </span>
+                                </div>
+                                {isEnterprise && (
+                                  <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                                      Base ₹{enterprisePricing?.basePrice.toLocaleString('en-IN')} + customized quotas
+                                    </span>
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-500 font-bold">
+                                      ₹{effectiveMonthlyPrice.toLocaleString('en-IN')}/mo
+                                    </span>
+                                  </div>
+                                )}
+                                {monthsCount > 1 && effectiveMonthlyPrice > 0 && (
+                                  <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-muted-foreground">
+                                    <span>Monthly: <strong className="text-foreground font-bold">₹{effectiveMonthlyPrice.toLocaleString('en-IN')}/mo</strong></span>
+                                    <span>•</span>
+                                    <span className="font-semibold text-foreground">
+                                      {monthsCount} Months Total: ₹{(effectiveMonthlyPrice * monthsCount).toLocaleString('en-IN')}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          {/* Duration Selector */}
+                          <div className="mb-5">
+                            <label className="text-[11px] font-bold text-muted-foreground block mb-2 uppercase tracking-wider">
+                              {isFree ? 'Trial Period' : 'Choose Duration'}
+                            </label>
+                            {isFree ? (
+                              <div className="py-2.5 px-3 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-between text-xs font-bold text-purple-600 dark:text-purple-400">
+                                <span>1 Month (30 Days)</span>
+                                <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-700 dark:text-purple-300 font-extrabold">
+                                  30 Days Free
                                 </span>
                               </div>
-                              {isEnterprise && (
-                                <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
-                                    Base ₹{enterprisePricing?.basePrice.toLocaleString('en-IN')} + customized quotas
-                                  </span>
-                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-500 font-bold">
-                                    ₹{effectiveMonthlyPrice.toLocaleString('en-IN')}/mo
-                                  </span>
-                                </div>
-                              )}
-                              {isDual && !isFree && !isEnterprise && (
-                                <div className="mt-1 text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                                  Double single rate: Restaurant (₹1,499) + Hotel (₹1,499)
-                                </div>
-                              )}
-                              {monthsCount > 1 && effectiveMonthlyPrice > 0 && (
-                                <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-muted-foreground">
-                                  <span>Monthly: <strong className="text-foreground font-bold">₹{effectiveMonthlyPrice.toLocaleString('en-IN')}/mo</strong></span>
-                                  <span>•</span>
-                                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
-                                    {duration === 90 ? '5% OFF' : duration === 180 ? '10% OFF' : duration === 365 ? '15% OFF' : `${monthsCount} mo`}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })()}
+                            ) : (
+                              <div className="grid grid-cols-4 gap-1.5">
+                                {(() => {
+                                  const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
+                                  const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
+                                  return [
+                                    { d: 30, label: '1 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 30) },
+                                    { d: 90, label: '3 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 90) },
+                                    { d: 180, label: '6 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 180) },
+                                    { d: 365, label: '1 Yr', price: getPlanPriceForDuration(effectiveMonthlyPrice, 365) },
+                                  ].map(({ d, label, price }) => (
+                                    <button
+                                      key={d}
+                                      type="button"
+                                      onClick={() => setSelectedDuration({ ...selectedDuration, [plan.id]: d })}
+                                      className={`py-2 px-1 rounded-xl text-xs font-bold transition-all border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${duration === d
+                                          ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                                          : 'bg-muted/40 border-border text-muted-foreground hover:bg-muted'
+                                        }`}
+                                    >
+                                      <span>{label}</span>
+                                      <span className="text-[10px] opacity-85 font-normal">₹{price.toLocaleString('en-IN')}</span>
+                                    </button>
+                                  ));
+                                })()}
+                              </div>
+                            )}
+                          </div>
 
-                        {/* Duration Selector */}
-                        <div className="mb-5">
-                          <label className="text-[11px] font-bold text-muted-foreground block mb-2 uppercase tracking-wider">
-                            {isFree ? 'Trial Period' : 'Choose Duration'}
-                          </label>
-                          {isFree ? (
-                            <div className="py-2.5 px-3 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-between text-xs font-bold text-purple-600 dark:text-purple-400">
-                              <span>1 Month (30 Days)</span>
-                              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-700 dark:text-purple-300 font-extrabold">
-                                Admin Activated
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {[30, 90, 180, 365].map((d) => (
-                                <button
-                                  key={d}
-                                  type="button"
-                                  onClick={() => setSelectedDuration({ ...selectedDuration, [plan.id]: d })}
-                                  className={`py-1.5 px-1 rounded-xl text-xs font-bold transition-all border ${
-                                    duration === d
-                                      ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                                      : 'bg-muted/40 border-border text-muted-foreground hover:bg-muted'
-                                  }`}
-                                >
-                                  {getDurationLabel(d)}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Feature List */}
-                        <div className="space-y-3 mb-6">
-                          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">What's Included:</p>
-                          {(() => {
-                            if (isEnterprise) {
-                              const entList: string[] = [];
-                              if (enterpriseConfig.platformType === 'RESTAURANT') {
+                          {/* Feature List */}
+                          <div className="space-y-3 mb-6">
+                            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">What's Included:</p>
+                            {(() => {
+                              if (isEnterprise) {
+                                const entList: string[] = [];
                                 entList.push(`${enterpriseConfig.tables} Dine-In Tables with Smart QR Tags`);
                                 entList.push('Dine-In Waiter Call Bell Service');
-                              } else if (enterpriseConfig.platformType === 'HOTEL') {
-                                entList.push(`${enterpriseConfig.rooms} Hotel Guest Rooms with Room Service QR`);
-                                entList.push('Hotel Room Service & Amenities Hub');
-                              } else {
-                                entList.push(`${enterpriseConfig.tables} Dine-In Tables + ${enterpriseConfig.rooms} Hotel Rooms`);
-                                entList.push('Dine-In Waiter Calling + Hotel Room Service');
+                                entList.push(enterpriseConfig.maxOrders === -1 ? 'Unlimited Monthly Orders' : `${enterpriseConfig.maxOrders.toLocaleString()} Orders / Month`);
+                                entList.push('Unlimited Menu Items & Categories');
+                                entList.push('AI Upselling & Smart Suggestions');
+                                entList.push('Real-Time Analytics & Reporting');
+                                if (enterpriseConfig.dedicatedManager) entList.push('Dedicated 24/7 Account Manager & SLA');
+                                return entList.map((feature, idx) => (
+                                  <div key={idx} className="flex items-start gap-2.5 text-xs text-muted-foreground leading-relaxed">
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                                    <span className="text-foreground">{feature}</span>
+                                  </div>
+                                ));
                               }
-                              entList.push(enterpriseConfig.maxOrders === -1 ? 'Unlimited Monthly Orders' : `${enterpriseConfig.maxOrders.toLocaleString()} Orders / Month`);
-                              entList.push('Unlimited Menu Items & Categories');
-                              entList.push('AI Upselling & Smart Suggestions');
-                              entList.push('Real-Time Analytics & Reporting');
-                              if (enterpriseConfig.multiBranch) entList.push('Multi-Branch & Franchise Portal');
-                              if (enterpriseConfig.customDomain) entList.push('White-Label Custom Domain');
-                              if (enterpriseConfig.dedicatedManager) entList.push('Dedicated 24/7 Account Manager & SLA');
-                              return entList.map((feature, idx) => (
+
+                              return features.map((feature, idx) => (
                                 <div key={idx} className="flex items-start gap-2.5 text-xs text-muted-foreground leading-relaxed">
                                   <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                                  <span className="text-foreground">{feature}</span>
+                                  <span className="text-foreground">{String(feature)}</span>
                                 </div>
                               ));
-                            }
-
-                            return features.map((feature, idx) => (
-                              <div key={idx} className="flex items-start gap-2.5 text-xs text-muted-foreground leading-relaxed">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                                <span className="text-foreground">{String(feature)}</span>
-                              </div>
-                            ));
-                          })()}
+                            })()}
+                          </div>
                         </div>
-                      </div>
 
-                      {/* CTA Action Button */}
-                      <div className="pt-4 border-t border-border space-y-2">
-                        {isEnterprise && (
-                          <button
-                            type="button"
-                            onClick={() => setShowEnterpriseModal(plan)}
-                            className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                          >
-                            <Sparkles className="w-3.5 h-3.5" />
-                            <span>Customize Plan Quotas & Platform</span>
-                          </button>
-                        )}
+                        {/* CTA Action Button */}
+                        <div className="pt-4 border-t border-border space-y-2">
+                          {isEnterprise && (
+                            <button
+                              type="button"
+                              onClick={() => setShowEnterpriseModal(plan)}
+                              className="w-full py-2.5 px-4 rounded-xl font-bold text-xs bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 border border-indigo-500/30 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                            >
+                              <Sparkles className="w-3.5 h-3.5" />
+                              <span>Customize Plan Quotas &amp; Tables</span>
+                            </button>
+                          )}
 
-                        {(() => {
-                          const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
-                          const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-                          const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
-                          const isPendingThisTrial = isFree && data?.trialStatus?.hasPendingTrial && data?.trialStatus?.trialPlanId === plan.id;
-                          const isActiveThisTrial = isFree && isCurrentPlan;
+                          {(() => {
+                            const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
+                            const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
+                            const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
+                            const isActiveThisTrial = isFree && isCurrentPlan;
 
-                          if (isFree) {
-                            if (isPendingThisTrial) {
+                            if (isFree) {
+                              if (isActiveThisTrial) {
+                                return (
+                                  <button
+                                    disabled
+                                    className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 cursor-not-allowed shadow-sm"
+                                  >
+                                    <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                                    <span>🟢 Free Trial Active · 30 Days</span>
+                                  </button>
+                                );
+                              }
+
                               return (
                                 <button
-                                  disabled
-                                  className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 cursor-not-allowed opacity-90 shadow-sm"
+                                  onClick={() => handleBuy(plan)}
+                                  disabled={buySubscriptionMutation.isPending || !!data?.trialStatus?.hasActiveTrial}
+                                  className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-95 text-white shadow-md shadow-purple-600/20 cursor-pointer transition-all active:scale-98"
                                 >
-                                  <Clock className="w-4 h-4 text-amber-500" />
-                                  <span>⏳ Trial Requested · Awaiting Admin Approval</span>
-                                </button>
-                              );
-                            }
-
-                            if (isActiveThisTrial) {
-                              return (
-                                <button
-                                  disabled
-                                  className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 cursor-not-allowed shadow-sm"
-                                >
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                                  <span>🟢 Free Trial Active · 30 Days (Non-Renewable)</span>
+                                  {subscribingPlanId === plan.id ? (
+                                    <>
+                                      <Loader2 className="w-4 h-4 animate-spin" />
+                                      <span>Activating 1 Month Free Trial...</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Zap className="w-4 h-4" />
+                                      <span>Claim 1 Month Free Trial (30 Days)</span>
+                                    </>
+                                  )}
                                 </button>
                               );
                             }
@@ -1033,61 +979,39 @@ export function OwnerSubscriptionPage() {
                             return (
                               <button
                                 onClick={() => handleBuy(plan)}
-                                disabled={buySubscriptionMutation.isPending || !!data?.trialStatus?.hasPendingTrial || !!data?.trialStatus?.hasActiveTrial}
-                                className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-95 text-white shadow-md shadow-purple-600/20 cursor-pointer transition-all"
+                                disabled={buySubscriptionMutation.isPending || verifyPaymentMutation.isPending}
+                                className={`w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 ${isCurrentPlan
+                                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                    : isEnterprise
+                                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/25'
+                                      : isHighlighted
+                                        ? 'bg-primary hover:bg-primary/95 text-primary-foreground shadow-primary/20'
+                                        : 'bg-foreground text-background hover:opacity-90'
+                                  }`}
                               >
                                 {subscribingPlanId === plan.id ? (
                                   <>
                                     <Loader2 className="w-4 h-4 animate-spin" />
-                                    <span>Submitting Request...</span>
+                                    <span>Opening Checkout...</span>
+                                  </>
+                                ) : isCurrentPlan ? (
+                                  <>
+                                    <RefreshCw className="w-4 h-4" />
+                                    <span>Renew / Extend ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
                                   </>
                                 ) : (
                                   <>
                                     <Zap className="w-4 h-4" />
-                                    <span>Request Free Trial (Admin Approval)</span>
+                                    <span>Subscribe ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
                                   </>
                                 )}
                               </button>
                             );
-                          }
-
-                          return (
-                            <button
-                              onClick={() => handleBuy(plan)}
-                              disabled={buySubscriptionMutation.isPending}
-                              className={`w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer ${
-                                isCurrentPlan
-                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                  : isEnterprise
-                                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-indigo-600/25'
-                                  : isHighlighted
-                                  ? 'bg-primary hover:bg-primary/95 text-primary-foreground shadow-primary/20'
-                                  : 'bg-foreground text-background hover:opacity-90'
-                              }`}
-                            >
-                              {subscribingPlanId === plan.id ? (
-                                <>
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                  <span>Activating Plan...</span>
-                                </>
-                              ) : isCurrentPlan ? (
-                                <>
-                                  <RefreshCw className="w-4 h-4" />
-                                  <span>Renew / Extend ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Zap className="w-4 h-4" />
-                                  <span>Subscribe ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
-                                </>
-                              )}
-                            </button>
-                          );
-                        })()}
-                      </div>
-                    </motion.div>
-                  );
-                })}
+                          })()}
+                        </div>
+                      </motion.div>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -1127,9 +1051,8 @@ export function OwnerSubscriptionPage() {
                           <td className="py-3 text-muted-foreground">{new Date(sub.startsAt).toLocaleDateString()}</td>
                           <td className="py-3 text-muted-foreground">{new Date(sub.expiresAt).toLocaleDateString()}</td>
                           <td className="py-3 text-right">
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              sub.isActive ? 'bg-green-500/10 text-green-600 border border-green-500/20' : 'bg-muted text-muted-foreground'
-                            }`}>
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sub.isActive ? 'bg-green-500/10 text-green-600 border border-green-500/20' : 'bg-muted text-muted-foreground'
+                              }`}>
                               {sub.isActive ? 'Active' : 'Expired'}
                             </span>
                           </td>
@@ -1202,84 +1125,44 @@ export function OwnerSubscriptionPage() {
                   </div>
                 </div>
 
-                {/* 2. Capacity Sliders (Tables for Restaurant, Rooms for Hotel, Both for Dual) */}
+                {/* 2. Tables Capacity Slider */}
                 <div className="space-y-4 p-4 rounded-2xl bg-muted/20 border border-border">
                   <div className="text-xs font-bold text-foreground flex items-center justify-between">
-                    <span>2. Configure Venue Capacities</span>
+                    <span>2. Configure Table Capacity</span>
                     <span className="text-[10px] font-semibold text-muted-foreground">
-                      {enterpriseConfig.platformType === 'RESTAURANT'
-                        ? 'Tables only'
-                        : enterpriseConfig.platformType === 'HOTEL'
-                        ? 'Rooms only'
-                        : 'Both Tables & Rooms'}
+                      Dine-in Tables
                     </span>
                   </div>
 
-                  {/* Restaurant & Dual: Tables Slider */}
-                  {(enterpriseConfig.platformType === 'RESTAURANT' || enterpriseConfig.platformType === 'DUAL') && (
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between items-center text-xs font-bold">
-                        <span className="text-foreground flex items-center gap-1.5">
-                          <span>🍽️</span> Dine-In Tables Capacity
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-black">
-                          {enterpriseConfig.tables} Tables
-                          {enterpriseConfig.tables > 20 && (
-                            <span className="font-normal text-[10px] ml-1">
-                              (+₹{(Math.max(0, enterpriseConfig.tables - 20) * 25).toLocaleString('en-IN')})
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="10"
-                        max="250"
-                        step="5"
-                        value={enterpriseConfig.tables}
-                        onChange={(e) => setEnterpriseConfig({ ...enterpriseConfig, tables: parseInt(e.target.value, 10) })}
-                        className="w-full accent-primary cursor-pointer"
-                      />
-                      <div className="flex justify-between text-[10px] text-muted-foreground">
-                        <span>Min: 10 tables</span>
-                        <span>20 tables included in base (₹25/extra table)</span>
-                        <span>Max: 250+</span>
-                      </div>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between items-center text-xs font-bold">
+                      <span className="text-foreground flex items-center gap-1.5">
+                        <span>🍽️</span> Dine-In Tables Capacity
+                      </span>
+                      <span className="px-2 py-0.5 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-black">
+                        {enterpriseConfig.tables} Tables
+                        {enterpriseConfig.tables > 20 && (
+                          <span className="font-normal text-[10px] ml-1">
+                            (+₹{(Math.max(0, enterpriseConfig.tables - 20) * 25).toLocaleString('en-IN')})
+                          </span>
+                        )}
+                      </span>
                     </div>
-                  )}
-
-                  {/* Hotel & Dual: Rooms Slider */}
-                  {(enterpriseConfig.platformType === 'HOTEL' || enterpriseConfig.platformType === 'DUAL') && (
-                    <div className="space-y-1.5 pt-2">
-                      <div className="flex justify-between items-center text-xs font-bold">
-                        <span className="text-foreground flex items-center gap-1.5">
-                          <span>🏨</span> Hotel Guest Rooms Capacity
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 font-black">
-                          {enterpriseConfig.rooms} Rooms
-                          {enterpriseConfig.rooms > 20 && (
-                            <span className="font-normal text-[10px] ml-1">
-                              (+₹{(Math.max(0, enterpriseConfig.rooms - 20) * 25).toLocaleString('en-IN')})
-                            </span>
-                          )}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="10"
-                        max="250"
-                        step="5"
-                        value={enterpriseConfig.rooms}
-                        onChange={(e) => setEnterpriseConfig({ ...enterpriseConfig, rooms: parseInt(e.target.value, 10) })}
-                        className="w-full accent-primary cursor-pointer"
-                      />
-                      <div className="flex justify-between text-[10px] text-muted-foreground">
-                        <span>Min: 10 rooms</span>
-                        <span>20 rooms included in base (₹25/extra room)</span>
-                        <span>Max: 250+</span>
-                      </div>
+                    <input
+                      type="range"
+                      min="10"
+                      max="250"
+                      step="5"
+                      value={enterpriseConfig.tables}
+                      onChange={(e) => setEnterpriseConfig({ ...enterpriseConfig, tables: parseInt(e.target.value, 10) })}
+                      className="w-full accent-primary cursor-pointer"
+                    />
+                    <div className="flex justify-between text-[10px] text-muted-foreground">
+                      <span>Min: 10 tables</span>
+                      <span>20 tables included in base (₹25/extra table)</span>
+                      <span>Max: 250+</span>
                     </div>
-                  )}
+                  </div>
                 </div>
 
                 {/* 3. Monthly Orders Volume */}
@@ -1299,11 +1182,10 @@ export function OwnerSubscriptionPage() {
                         key={item.val}
                         type="button"
                         onClick={() => setEnterpriseConfig({ ...enterpriseConfig, maxOrders: item.val })}
-                        className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${
-                          enterpriseConfig.maxOrders === item.val
+                        className={`p-2 rounded-xl border text-center transition-all cursor-pointer ${enterpriseConfig.maxOrders === item.val
                             ? 'bg-primary text-primary-foreground border-primary font-bold shadow-xs'
                             : 'bg-muted/30 border-border text-muted-foreground hover:bg-muted'
-                        }`}
+                          }`}
                       >
                         <div className="text-[11px] font-bold">{item.label}</div>
                         <div className="text-[10px] opacity-80">{item.cost}</div>
@@ -1315,30 +1197,6 @@ export function OwnerSubscriptionPage() {
                 {/* 4. Enterprise Add-ons */}
                 <div className="p-3.5 rounded-2xl bg-muted/40 border border-border space-y-2 text-xs">
                   <div className="font-bold text-foreground mb-1 text-xs">4. Enterprise Modules & Add-Ons</div>
-                  <label className="flex items-center justify-between cursor-pointer font-medium text-foreground py-1">
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={enterpriseConfig.multiBranch}
-                        onChange={(e) => setEnterpriseConfig({ ...enterpriseConfig, multiBranch: e.target.checked })}
-                        className="rounded accent-primary"
-                      />
-                      <span>Multi-Branch & Franchise Central Hub</span>
-                    </span>
-                    <span className="text-[10px] font-bold text-muted-foreground">+₹799/mo</span>
-                  </label>
-                  <label className="flex items-center justify-between cursor-pointer font-medium text-foreground py-1">
-                    <span className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={enterpriseConfig.customDomain}
-                        onChange={(e) => setEnterpriseConfig({ ...enterpriseConfig, customDomain: e.target.checked })}
-                        className="rounded accent-primary"
-                      />
-                      <span>Custom White-Label Domain (e.g. order.yourbrand.com)</span>
-                    </span>
-                    <span className="text-[10px] font-bold text-muted-foreground">+₹499/mo</span>
-                  </label>
                   <label className="flex items-center justify-between cursor-pointer font-medium text-foreground py-1">
                     <span className="flex items-center gap-2">
                       <input
@@ -1366,21 +1224,14 @@ export function OwnerSubscriptionPage() {
 
                   <div className="space-y-1 text-muted-foreground text-[11px]">
                     <div className="flex justify-between">
-                      <span>Base {enterpriseConfig.platformType === 'DUAL' ? 'Dual (Restaurant + Hotel)' : enterpriseConfig.platformType} Platform:</span>
+                      <span>Base Restaurant Platform:</span>
                       <span className="font-bold text-foreground">₹{enterprisePricing.basePrice.toLocaleString('en-IN')}/mo</span>
                     </div>
 
-                    {(enterpriseConfig.platformType === 'RESTAURANT' || enterpriseConfig.platformType === 'DUAL') && enterprisePricing.tablesCost > 0 && (
+                    {enterprisePricing.tablesCost > 0 && (
                       <div className="flex justify-between">
                         <span>Extra Tables Capacity ({enterpriseConfig.tables - 20} tables @ ₹25):</span>
                         <span className="font-bold text-foreground">+₹{enterprisePricing.tablesCost.toLocaleString('en-IN')}/mo</span>
-                      </div>
-                    )}
-
-                    {(enterpriseConfig.platformType === 'HOTEL' || enterpriseConfig.platformType === 'DUAL') && enterprisePricing.roomsCost > 0 && (
-                      <div className="flex justify-between">
-                        <span>Extra Rooms Capacity ({enterpriseConfig.rooms - 20} rooms @ ₹25):</span>
-                        <span className="font-bold text-foreground">+₹{enterprisePricing.roomsCost.toLocaleString('en-IN')}/mo</span>
                       </div>
                     )}
 
@@ -1432,13 +1283,7 @@ export function OwnerSubscriptionPage() {
                       const planToBuy = showEnterpriseModal;
                       setShowEnterpriseModal(null);
                       toast.success(
-                        `Enterprise configuration applied: ₹${enterprisePricing.monthlyTotal.toLocaleString('en-IN')}/mo for ${
-                          enterpriseConfig.platformType === 'DUAL'
-                            ? 'Dual (Tables + Rooms)'
-                            : enterpriseConfig.platformType === 'HOTEL'
-                            ? 'Hotel (Rooms Only)'
-                            : 'Restaurant (Tables Only)'
-                        }`
+                        `Enterprise configuration applied: ₹${enterprisePricing.monthlyTotal.toLocaleString('en-IN')}/mo for Restaurant`
                       );
                       if (planToBuy) {
                         handleBuy(planToBuy);

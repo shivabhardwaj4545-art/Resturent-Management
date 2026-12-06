@@ -88,13 +88,35 @@ export function initializeSocketService(socketServer: SocketIOServer): void {
       }
     });
 
-    // Customer calls for waiter — re-emit to restaurant owner room
-    socket.on('waiter:call', (data: { restaurantId: string; tableNumber: string }) => {
-      const { restaurantId, tableNumber } = data;
+    // Customer calls for waiter — persist in DB & re-emit to restaurant owner room
+    socket.on('waiter:call', async (data: { restaurantId: string; tableNumber: string; purpose?: string; customNote?: string }) => {
+      const { restaurantId, tableNumber, purpose, customNote } = data;
+      if (!restaurantId || !tableNumber) return;
       logger.info(`Waiter called for restaurant ${restaurantId}, table ${tableNumber}`);
+      try {
+        const recentCutoff = new Date(Date.now() - 10000);
+        const existingRecent = await prisma.waiterRequest.findFirst({
+          where: { restaurantId, tableNumber: String(tableNumber).trim(), status: 'PENDING', createdAt: { gte: recentCutoff } },
+        });
+        if (!existingRecent) {
+          await prisma.waiterRequest.create({
+            data: {
+              restaurantId,
+              tableNumber: String(tableNumber).trim(),
+              requestType: purpose ? String(purpose).toUpperCase() : 'WAITER_CALL',
+              reason: customNote || (purpose ? `Customer requested ${purpose}` : 'Customer requested assistance at table.'),
+              status: 'PENDING',
+            },
+          });
+        }
+      } catch (err) {
+        logger.warn('Failed to persist waiter:call request:', err);
+      }
       const payload = {
         tableNumber,
         restaurantId,
+        purpose,
+        customNote,
         calledAt: new Date().toISOString(),
       };
       io.to(`restaurant:${restaurantId}`).emit('waiter:called', payload);

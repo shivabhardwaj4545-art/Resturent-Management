@@ -571,51 +571,43 @@ export async function updateConfig(req: AuthenticatedRequest, res: Response, nex
 
 export const DEFAULT_FREE_TRIAL_SETTINGS = {
   enabled: true,
-  trialDays: 14,
+  trialDays: 30,
   planName: 'Free Trial',
   features: {
-    qrCodes: 10,
-    maxOrders: 300,
-    maxMenuItems: 50,
+    qrCodes: 15,
+    maxOrders: 500,
+    maxMenuItems: 60,
     aiEnabled: true,
     analyticsEnabled: true,
-    roomServiceEnabled: true,
+    roomServiceEnabled: false,
+    callWaiterEnabled: true,
   },
 };
 
 export async function getOrCreateFreeTrialPlan(platformType: string = 'RESTAURANT') {
-  const normType = String(platformType || 'RESTAURANT').toUpperCase();
   let plan = await prisma.subscriptionPlan.findFirst({
     where: {
       price: 0,
-      platformType: normType,
+      platformType: 'RESTAURANT',
     },
   });
 
   if (!plan) {
-    // Fallback to any free plan
     plan = await prisma.subscriptionPlan.findFirst({
-      where: { price: 0 },
+      where: { price: 0, name: { contains: 'Restaurant', mode: 'insensitive' } },
     });
   }
 
   if (!plan) {
-    const planName =
-      normType === 'HOTEL'
-        ? 'Free Trial (Hotel)'
-        : normType === 'DUAL'
-        ? 'Free Trial (Dual All-Access)'
-        : 'Free Trial (Restaurant)';
-
     plan = await prisma.subscriptionPlan.create({
       data: {
-        name: planName,
+        name: 'Free Trial (Restaurant)',
         price: 0,
-        platformType: normType,
+        platformType: 'RESTAURANT',
         features: {
           ...DEFAULT_FREE_TRIAL_SETTINGS.features,
-          callWaiterEnabled: normType !== 'HOTEL',
-          roomServiceEnabled: normType !== 'RESTAURANT',
+          callWaiterEnabled: true,
+          roomServiceEnabled: false,
         },
       },
     });

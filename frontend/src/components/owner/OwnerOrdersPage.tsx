@@ -56,6 +56,7 @@ type Order = {
   paymentStatus: string;
   verificationCode?: string | null;
   counterPaymentMethod?: string | null;
+  paymentSplits?: Array<{ id?: string; method: string; amount: number; reference?: string | null }>;
   paymentConfirmedBy?: string | null;
   paymentConfirmedAt?: string | null;
   subtotal: number;
@@ -121,7 +122,7 @@ export function getOrderPaymentMode(order: Order): 'CASH' | 'UPI' | 'CARD' | 'ON
   const pMethod = (order.paymentMethod || '').toUpperCase();
 
   if (cMethod === 'UPI' || cMethod === 'COUNTER_UPI' || pMethod === 'UPI_INTENT') return 'UPI';
-  if (cMethod === 'CARD') return 'CARD';
+  if (cMethod === 'CARD' || cMethod === 'CREDIT_CARD' || cMethod === 'DEBIT_CARD') return 'CARD';
   if (pMethod === 'RAZORPAY') return 'ONLINE';
   if (pMethod === 'WALLET') return 'WALLET';
   return 'CASH';
@@ -663,6 +664,16 @@ export function OwnerOrdersPage() {
                             {(() => {
                               const mode = getOrderPaymentMode(order);
                               if (order.paymentStatus === 'PAID') {
+                                if (order.paymentSplits && order.paymentSplits.length > 1) {
+                                  const splitLabel = order.paymentSplits
+                                    .map((sp) => (sp.method === 'CREDIT_CARD' || sp.method === 'DEBIT_CARD' ? 'Card' : sp.method))
+                                    .join(' + ');
+                                  return (
+                                    <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 flex items-center gap-1">
+                                      <span>💳</span> Split: {splitLabel}
+                                    </span>
+                                  );
+                                }
                                 if (mode === 'UPI') {
                                   return (
                                     <span className="text-[11px] px-2.5 py-0.5 rounded-full font-bold bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/30 flex items-center gap-1">
@@ -1000,7 +1011,9 @@ export function OwnerOrdersPage() {
                                       <div className="flex items-center justify-between">
                                         <span className="font-bold flex items-center gap-1.5 text-sm">
                                           <Check className="w-4 h-4 text-emerald-500" />
-                                          Paid via {getOrderPaymentMode(order)}
+                                          {order.paymentSplits && order.paymentSplits.length > 1
+                                            ? `Split Paid (${order.paymentSplits.map((s) => s.method === 'CREDIT_CARD' || s.method === 'DEBIT_CARD' ? 'Card' : s.method).join(' + ')})`
+                                            : `Paid via ${getOrderPaymentMode(order)}`}
                                         </span>
                                         <button
                                           onClick={() => setEditingPaymentOrderId(editingPaymentOrderId === order.id ? null : order.id)}
@@ -1012,6 +1025,15 @@ export function OwnerOrdersPage() {
                                       <p className="text-[11px] text-muted-foreground">
                                         Amount: ₹{formatAmount(order.total)} • Fully Settled
                                       </p>
+                                      {order.paymentSplits && order.paymentSplits.length > 1 && (
+                                        <div className="pt-1.5 mt-1.5 border-t border-emerald-500/20 flex flex-wrap gap-2">
+                                          {order.paymentSplits.map((sp, idx) => (
+                                            <span key={sp.id || idx} className="px-2 py-0.5 rounded-md bg-background/70 border border-emerald-500/20 text-[11px] font-semibold">
+                                              {sp.method === 'CREDIT_CARD' || sp.method === 'DEBIT_CARD' ? 'Card' : sp.method}: ₹{formatAmount(sp.amount)}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
                                     </div>
 
                                     {editingPaymentOrderId === order.id && (

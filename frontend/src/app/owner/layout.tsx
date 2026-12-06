@@ -20,6 +20,16 @@ import { toast } from 'sonner';
 import { applyThemeColor, hexToHsl } from '@/utils/theme';
 import { PREDEFINED_REJECTION_REASONS } from '@/utils/orderRejection';
 
+function broadcastAlertSync(payload: { type: 'CLEAR_WAITER_ALERT' | 'CLEAR_ORDER_ALERT'; tableNumber?: string; orderId?: string; id?: string }) {
+  try {
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      const ch = new BroadcastChannel('ez_owner_alerts_sync');
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch { /* ignore */ }
+}
+
 // Safe alert sound for generic alerts
 function playAlertBeep() {
   try {
@@ -201,6 +211,24 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     socket.on('waiter:called', handleWaiterCallEvent);
     socket.on('waiter_called', handleWaiterCallEvent);
 
+    const handleWaiterCleared = (payload?: any) => {
+      const tbl = payload?.tableNumber ? String(payload.tableNumber).trim() : undefined;
+      const current = useWaiterStore.getState().activeWaiterAlert;
+      if (!tbl || !current || String(current.tableNumber).trim() === tbl) {
+        useWaiterStore.getState().setActiveWaiterAlert(null);
+      }
+      if (tbl) {
+        useWaiterStore.getState().dismissWaiterCall(payload?.id || '', tbl);
+      }
+      queryClient.invalidateQueries({ queryKey: ['owner-notifications'] });
+      queryClient.invalidateQueries({ queryKey: ['waiter-requests'] });
+    };
+    socket.on('waiter:responded', handleWaiterCleared);
+    socket.on('waiter_responded', handleWaiterCleared);
+    socket.on('waiter:dismissed', handleWaiterCleared);
+    socket.on('waiter_dismissed', handleWaiterCleared);
+    socket.on('waiter_request_updated', handleWaiterCleared);
+
     // 2. New order received
     const handleNewOrderEvent = (order: any) => {
       if (!order) return;
@@ -300,6 +328,8 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     };
 
     socket.on('order:status_updated', handleStatusUpdated);
+    socket.on('order_status_updated', handleStatusUpdated);
+    socket.on('order:updated', handleStatusUpdated);
     socket.on('order_status_changed', handleStatusUpdated);
     socket.on('order_cancelled', handleStatusUpdated);
     socket.on('driver_assigned', handleStatusUpdated);
@@ -356,7 +386,46 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     socket.on('restaurant:features_updated', handleFeaturesUpdated);
     socket.on('restaurant:updated', handleFeaturesUpdated);
 
+    let bc: BroadcastChannel | null = null;
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      bc = new BroadcastChannel('ez_owner_alerts_sync');
+      bc.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === 'CLEAR_WAITER_ALERT') {
+          const current = useWaiterStore.getState().activeWaiterAlert;
+          if (!msg.tableNumber || !current || String(current.tableNumber).trim() === String(msg.tableNumber).trim()) {
+            useWaiterStore.getState().setActiveWaiterAlert(null);
+          }
+          if (msg.tableNumber) {
+            useWaiterStore.getState().dismissWaiterCall(msg.id || '', msg.tableNumber);
+          }
+          queryClient.invalidateQueries({ queryKey: ['owner-notifications'] });
+          queryClient.invalidateQueries({ queryKey: ['waiter-requests'] });
+        } else if (msg.type === 'CLEAR_ORDER_ALERT') {
+          if (msg.orderId) {
+            useWaiterStore.getState().removeNewOrder(msg.orderId);
+          }
+          const currentAlert = useWaiterStore.getState().activeNewOrderAlert;
+          const currentAlertId = currentAlert?.id || (currentAlert as any)?.orderId;
+          if (!msg.orderId || currentAlertId === msg.orderId) {
+            setActiveNewOrderAlert(null);
+            useWaiterStore.getState().setActiveNewOrderAlert(null);
+          }
+          queryClient.invalidateQueries({ queryKey: ['owner-orders'] });
+          queryClient.invalidateQueries({ queryKey: ['owner-dashboard'] });
+          queryClient.invalidateQueries({ queryKey: ['rms-pos-orders'] });
+        }
+      };
+    }
+
     return () => {
+      if (bc) bc.close();
+      socket.off('waiter:responded', handleWaiterCleared);
+      socket.off('waiter_responded', handleWaiterCleared);
+      socket.off('waiter:dismissed', handleWaiterCleared);
+      socket.off('waiter_dismissed', handleWaiterCleared);
+      socket.off('waiter_request_updated', handleWaiterCleared);
       socket.off('restaurant:features_updated', handleFeaturesUpdated);
       socket.off('restaurant:updated', handleFeaturesUpdated);
       socket.disconnect();
@@ -604,6 +673,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
                         }
                         useWaiterStore.getState().dismissWaiterCall(activeWaiterAlert.id, activeWaiterAlert.tableNumber);
                         useWaiterStore.getState().setActiveWaiterAlert(null);
+                        broadcastAlertSync({ type: 'CLEAR_WAITER_ALERT', tableNumber: activeWaiterAlert.tableNumber, id: activeWaiterAlert.id });
                         api.patch('/profile/notifications/read').then(() => {
                           queryClient.invalidateQueries({ queryKey: ['owner-notifications'] });
                         }).catch(() => { });
@@ -624,6 +694,7 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
                         }
                         useWaiterStore.getState().dismissWaiterCall(activeWaiterAlert.id, activeWaiterAlert.tableNumber);
                         useWaiterStore.getState().setActiveWaiterAlert(null);
+                        broadcastAlertSync({ type: 'CLEAR_WAITER_ALERT', tableNumber: activeWaiterAlert.tableNumber, id: activeWaiterAlert.id });
                         try {
                           await api.patch('/profile/notifications/read');
                           queryClient.invalidateQueries({ queryKey: ['owner-notifications'] });
@@ -755,10 +826,11 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
                         const isAddon = Boolean(currentOrder.isNewAddon || currentOrder.isAddon || currentOrder.addOnStatus === 'PENDING');
                         const patchPayload = isAddon ? { addOnStatus: 'CONFIRMED' } : { status: 'CONFIRMED' };
 
-                        // Close modal immediately on this device
+                        // Close modal immediately on this device and all other open tabs
                         setActiveNewOrderAlert(null);
                         useWaiterStore.getState().setActiveNewOrderAlert(null);
                         useWaiterStore.getState().removeNewOrder(orderId);
+                        broadcastAlertSync({ type: 'CLEAR_ORDER_ALERT', orderId });
 
                         try {
                           const res = await api.patch(`/owner/orders/${orderId}/status`, patchPayload);
@@ -928,10 +1000,11 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
                         ? { addOnStatus: 'CANCELLED', reason: finalReason }
                         : { status: 'CANCELLED', reason: finalReason };
 
-                      // Close modals immediately
+                      // Close modals immediately on this device and all other open tabs
                       setActiveNewOrderAlert(null);
                       useWaiterStore.getState().setActiveNewOrderAlert(null);
                       useWaiterStore.getState().removeNewOrder(orderId);
+                      broadcastAlertSync({ type: 'CLEAR_ORDER_ALERT', orderId });
                       setRejectOrderTarget(null);
 
                       try {
