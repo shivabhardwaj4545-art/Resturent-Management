@@ -417,8 +417,9 @@ export default function OwnerTableSessionsPage() {
               </div>
               <div className="flex flex-wrap gap-2">
                 {allTables.map((t) => {
+                  const normTable = (v: string) => String(v || '').replace(/^table\s*/i, '').trim().toLowerCase();
                   const activeSession = sessions.find(
-                    (s) => s.tableNumber.toLowerCase() === t.toLowerCase()
+                    (s) => normTable(s.tableNumber) === normTable(t)
                   );
                   const isSeated = !!activeSession;
 

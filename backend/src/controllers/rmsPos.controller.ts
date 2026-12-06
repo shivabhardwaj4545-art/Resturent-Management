@@ -129,9 +129,10 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
     const invoiceNumber = generateCode('INV');
 
     const created = await prisma.$transaction(async (tx) => {
-      // Sync TableSession for Walk-in / Dine-In orders with a tableNumber
+      // Sync TableSession for Walk-in / Dine-In orders with a real tableNumber
       let linkedTableSessionId: string | null = null;
-      if (!isHeld && orderType === 'DINE_IN' && tableNumber) {
+      const isUnknownTable = String(tableNumber || '').trim().toUpperCase() === 'UNKNOWN';
+      if (!isHeld && orderType === 'DINE_IN' && tableNumber && !isUnknownTable) {
         const cleanTbl = String(tableNumber).replace(/^table\s*/i, '').trim();
         const existingSession = await tx.tableSession.findFirst({
           where: {
@@ -301,7 +302,7 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
     if (io && !isHeld) {
       io.to(`restaurant:${restaurant.id}`).emit('new_order', created.order);
       io.to(`restaurant:${restaurant.id}`).emit('kot:created', { orderId: created.order.id, kots: created.kots });
-      if (tableId || tableNumber) {
+      if ((tableId || tableNumber) && String(tableNumber || '').trim().toUpperCase() !== 'UNKNOWN') {
         io.to(`restaurant:${restaurant.id}`).emit('table:updated', { tableId, tableNumber, status: 'ORDER_PLACED' });
         if (created.order.tableSessionId) {
           emitTableSessionUpdate(restaurant.id, String(tableNumber || created.order.tableNumber || ''), { sessionId: created.order.tableSessionId, tableNumber });
@@ -402,10 +403,14 @@ export async function getFreePosTables(req: AuthenticatedRequest, res: Response,
     const norm = (s: string) => String(s).replace(/^table\s*/i, '').trim().toLowerCase();
 
     for (const s of activeSessions) {
-      if (s.tableNumber) occupiedSet.add(norm(s.tableNumber));
+      if (s.tableNumber && String(s.tableNumber).trim().toUpperCase() !== 'UNKNOWN') {
+        occupiedSet.add(norm(s.tableNumber));
+      }
     }
     for (const o of activeOrders) {
-      if (o.tableNumber) occupiedSet.add(norm(o.tableNumber));
+      if (o.tableNumber && String(o.tableNumber).trim().toUpperCase() !== 'UNKNOWN') {
+        occupiedSet.add(norm(o.tableNumber));
+      }
     }
     for (const t of rmsTables) {
       if (t.status !== 'AVAILABLE') occupiedSet.add(norm(t.tableNumber));
@@ -421,14 +426,20 @@ export async function getFreePosTables(req: AuthenticatedRequest, res: Response,
       }
     }
 
-    // 2. Add default 1..10 tables + customLocations from qrSettings if not already in map & not occupied
-    const defaultTables = Array.from({ length: 10 }, (_, i) => String(i + 1));
+    // 2. Add all default tables (matching table-sessions: max(16, customLocations.length) or hotel rooms) + customLocations
+    const defaultTables = restaurant.platformType === 'HOTEL'
+      ? ['Room 101', 'Room 102', 'Room 103', 'Room 104', 'Room 201', 'Room 202']
+      : Array.from({ length: Math.max(16, customLocations.length) }, (_, i) => String(i + 1));
     for (const raw of [...defaultTables, ...customLocations]) {
       const key = norm(raw);
       if (!key || occupiedSet.has(key) || deletedSet.has(key) || disabledSet.has(key)) continue;
       if (!freeTablesMap.has(key)) {
         const cleanNum = String(raw).replace(/^table\s*/i, '').trim();
-        freeTablesMap.set(key, { tableNumber: cleanNum, label: `Table ${cleanNum}` });
+        const isRoom = /^room\s+/i.test(cleanNum);
+        freeTablesMap.set(key, {
+          tableNumber: cleanNum,
+          label: isRoom ? cleanNum : `Table ${cleanNum}`,
+        });
       }
     }
 

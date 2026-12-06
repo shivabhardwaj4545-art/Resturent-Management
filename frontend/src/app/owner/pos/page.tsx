@@ -92,6 +92,7 @@ export default function PosTerminalPage() {
   const [orderType, setOrderType] = useState('DINE_IN');
   const [tableId, setTableId] = useState('');
   const [tableNumber, setTableNumber] = useState('');
+  const [tableError, setTableError] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
   const [couponCode, setCouponCode] = useState('');
@@ -435,7 +436,7 @@ export default function PosTerminalPage() {
         deliveryFee: orderType === 'DELIVERY' ? deliveryFee : 0,
         specialInstructions,
         isHeld: opts.isHeld,
-        heldLabel: opts.isHeld ? (tableNumber ? `Table ${tableNumber}` : guestName || 'Held Bill') : undefined,
+        heldLabel: opts.isHeld ? (tableNumber === 'UNKNOWN' ? 'Unknown / Free Table' : tableNumber ? `Table ${tableNumber}` : guestName || 'Held Bill') : undefined,
         items: cart.map((c) => ({
           menuItemId: c.menuItemId,
           variantId: c.variantId,
@@ -490,6 +491,7 @@ export default function PosTerminalPage() {
       setMarkPaid(false);
       qc.invalidateQueries({ queryKey: ['rms-pos-orders'] });
       qc.invalidateQueries({ queryKey: ['rms-pos-free-tables'] });
+      qc.invalidateQueries({ queryKey: ['table-sessions-active'] });
       qc.invalidateQueries({ queryKey: ['owner-orders'] });
       qc.invalidateQueries({ queryKey: ['owner-dashboard'] });
     },
@@ -510,6 +512,7 @@ export default function PosTerminalPage() {
       setPayingOrder(null);
       qc.invalidateQueries({ queryKey: ['rms-pos-orders'] });
       qc.invalidateQueries({ queryKey: ['rms-pos-free-tables'] });
+      qc.invalidateQueries({ queryKey: ['table-sessions-active'] });
       qc.invalidateQueries({ queryKey: ['owner-orders'] });
       qc.invalidateQueries({ queryKey: ['owner-dashboard'] });
       if (shouldPrint && settledData?.order) {
@@ -536,6 +539,16 @@ export default function PosTerminalPage() {
       qc.invalidateQueries({ queryKey: ['rms-pos-orders'] });
     },
   });
+
+  const submitPosOrder = (opts: { isHeld: boolean; printBill?: boolean; printKot?: boolean; settleNow?: boolean }) => {
+    if (orderType === 'DINE_IN' && !opts.isHeld && !tableNumber) {
+      setTableError(true);
+      toast.error('Please select a table number for Dine-In order');
+      return;
+    }
+    setTableError(false);
+    createOrderMutation.mutate(opts);
+  };
 
   const addAddonItemsMutation = useMutation({
     mutationFn: async ({ printKot }: { printKot: boolean }) => {
@@ -573,6 +586,7 @@ export default function PosTerminalPage() {
       setCancellingOrder(null);
       qc.invalidateQueries({ queryKey: ['rms-pos-orders'] });
       qc.invalidateQueries({ queryKey: ['rms-pos-free-tables'] });
+      qc.invalidateQueries({ queryKey: ['table-sessions-active'] });
       qc.invalidateQueries({ queryKey: ['owner-orders'] });
       qc.invalidateQueries({ queryKey: ['owner-dashboard'] });
     },
@@ -789,7 +803,10 @@ export default function PosTerminalPage() {
                 <button
                   key={ot.id}
                   disabled={Boolean(addingToOrder)}
-                  onClick={() => setOrderType(ot.id)}
+                  onClick={() => {
+                    setOrderType(ot.id);
+                    setTableError(false);
+                  }}
                   className={`py-2.5 px-1 text-[11px] font-bold tracking-wide transition border-r last:border-r-0 border-border disabled:opacity-60 disabled:cursor-not-allowed ${
                     orderType === ot.id
                       ? 'bg-brand-500 text-white'
@@ -811,20 +828,24 @@ export default function PosTerminalPage() {
                   </span>
                 </div>
               ) : orderType === 'DINE_IN' ? (
-                <div className="col-span-4 border-r border-border p-1.5 flex items-center gap-1">
-                  <Utensils className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                <div className={`col-span-4 border-r border-border p-1.5 flex items-center gap-1 transition ${tableError ? 'ring-2 ring-inset ring-red-500 bg-red-500/10' : ''}`}>
+                  <Utensils className={`w-3.5 h-3.5 shrink-0 ${tableError ? 'text-red-500' : 'text-muted-foreground'}`} />
                   <select
                     value={tableNumber}
                     onChange={(e) => {
                       const val = e.target.value;
                       setTableNumber(val);
+                      if (val) setTableError(false);
                       const found = freeTables.find((t) => t.tableNumber === val);
                       setTableId(found?.id || '');
                     }}
                     className="w-full bg-transparent text-xs focus:outline-none cursor-pointer"
                   >
                     <option value="" className="bg-card text-foreground">
-                      Free Table ({freeTables.length})
+                      Select Table ({freeTables.length} free)
+                    </option>
+                    <option value="UNKNOWN" className="bg-card text-foreground font-semibold">
+                      Unknown / Free Table (Always Available)
                     </option>
                     {freeTables.map((t) => (
                       <option key={t.tableNumber} value={t.tableNumber} className="bg-card text-foreground">
@@ -998,14 +1019,14 @@ export default function PosTerminalPage() {
               <div className={`grid grid-cols-2 ${isKdsDisabled ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-1.5`}>
                 <button
                   disabled={cart.length === 0 || createOrderMutation.isPending}
-                  onClick={() => createOrderMutation.mutate({ isHeld: false, settleNow: true })}
+                  onClick={() => submitPosOrder({ isHeld: false, settleNow: true })}
                   className="py-2.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold disabled:opacity-50 shadow-xs"
                 >
                   SAVE
                 </button>
                 <button
                   disabled={cart.length === 0 || createOrderMutation.isPending}
-                  onClick={() => createOrderMutation.mutate({ isHeld: false, settleNow: true, printBill: true })}
+                  onClick={() => submitPosOrder({ isHeld: false, settleNow: true, printBill: true })}
                   className="py-2.5 rounded-lg bg-stone-800 hover:bg-stone-900 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-white text-[11px] font-bold disabled:opacity-50"
                 >
                   SAVE &amp; PRINT
@@ -1013,7 +1034,7 @@ export default function PosTerminalPage() {
                 {!isKdsDisabled && (
                   <button
                     disabled={cart.length === 0 || createOrderMutation.isPending}
-                    onClick={() => createOrderMutation.mutate({ isHeld: false, settleNow: false })}
+                    onClick={() => submitPosOrder({ isHeld: false, settleNow: false })}
                     className="py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 shadow-xs"
                   >
                     KOT
@@ -1021,7 +1042,7 @@ export default function PosTerminalPage() {
                 )}
                 <button
                   disabled={cart.length === 0 || createOrderMutation.isPending}
-                  onClick={() => createOrderMutation.mutate({ isHeld: false, settleNow: false, printKot: true })}
+                  onClick={() => submitPosOrder({ isHeld: false, settleNow: false, printKot: true })}
                   className="py-2.5 rounded-lg bg-stone-800 hover:bg-stone-900 dark:bg-zinc-700 dark:hover:bg-zinc-600 text-white text-[11px] font-bold disabled:opacity-50"
                 >
                   KOT &amp; PRINT
@@ -1068,7 +1089,7 @@ export default function PosTerminalPage() {
                   {walkInOrders.map((o: any) => (
                     <tr key={o.id} className="hover:bg-muted/30">
                       <td className="p-3">
-                        <div className="font-bold text-xs">{o.tableNumber ? `Table ${o.tableNumber}` : o.orderType}</div>
+                        <div className="font-bold text-xs">{o.tableNumber ? (o.tableNumber === 'UNKNOWN' ? 'Unknown / Free Table' : `Table ${o.tableNumber}`) : o.orderType}</div>
                         <div className="font-mono text-[11px] text-muted-foreground">{o.orderNumber || o.id.slice(-8)}</div>
                       </td>
                       <td className="p-3 text-xs">{o.guestName || 'Walk-in Guest'} {o.guestPhone ? `• ${o.guestPhone}` : ''}</td>
