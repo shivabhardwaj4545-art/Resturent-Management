@@ -224,7 +224,7 @@ export async function upsertRecipe(req: AuthenticatedRequest, res: Response, nex
 export async function deductStockForOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { orderId } = req.params;
+    const orderId = String(req.params.orderId);
 
     const order = await prisma.order.findFirst({
       where: { id: orderId, restaurantId: restaurant.id, deletedAt: null },
@@ -331,7 +331,7 @@ export async function createSupplier(req: AuthenticatedRequest, res: Response, n
 export async function paySupplier(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { amount, method = 'BANK_TRANSFER', reference, notes, purchaseOrderId } = req.body;
     const amt = round2(Number(amount));
     if (!amt || amt <= 0) throw new AppError('Valid payment amount required.', 400, 'INVALID_AMOUNT');
@@ -439,7 +439,7 @@ export async function createPurchaseOrder(req: AuthenticatedRequest, res: Respon
 export async function receivePurchaseOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { receivedItems = [], invoiceNumber } = req.body; // [{ itemId, receivedQty }]
 
     const po = await prisma.purchaseOrder.findFirst({

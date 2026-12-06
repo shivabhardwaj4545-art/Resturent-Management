@@ -125,7 +125,7 @@ export async function createOutlet(req: AuthenticatedRequest, res: Response, nex
 export async function updateOutlet(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const parsed = outletSchema.partial().parse(req.body);
 
     const existing = await prisma.outlet.findFirst({
@@ -161,7 +161,7 @@ export async function updateOutlet(req: AuthenticatedRequest, res: Response, nex
 export async function deleteOutlet(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
 
     const existing = await prisma.outlet.findFirst({
       where: { id, restaurantId: restaurant.id },
@@ -281,7 +281,7 @@ export async function createStaff(req: AuthenticatedRequest, res: Response, next
 export async function updateStaff(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const parsed = staffSchema.partial().parse(req.body);
 
     const existing = await prisma.staffMember.findFirst({
@@ -337,7 +337,7 @@ export async function updateStaff(req: AuthenticatedRequest, res: Response, next
 export async function deleteStaff(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
 
     const existing = await prisma.staffMember.findFirst({
       where: { id, restaurantId: restaurant.id },
@@ -368,7 +368,7 @@ export async function deleteStaff(req: AuthenticatedRequest, res: Response, next
 export async function assignStaffShift(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { shiftName, startTime, endTime, daysOfWeek, outletId } = req.body;
 
     const staff = await prisma.staffMember.findFirst({
@@ -399,7 +399,7 @@ export async function assignStaffShift(req: AuthenticatedRequest, res: Response,
 export async function recordAttendance(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { action, status, notes } = req.body; // action: CLOCK_IN | CLOCK_OUT | MARK
 
     const staff = await prisma.staffMember.findFirst({

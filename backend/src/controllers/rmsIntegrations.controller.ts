@@ -59,7 +59,7 @@ export async function createPrinter(req: AuthenticatedRequest, res: Response, ne
 export async function testPrinter(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const printer = await prisma.printerConfig.findFirst({ where: { id, restaurantId: restaurant.id } });
     if (!printer) throw new AppError('Printer not found.', 404, 'PRINTER_NOT_FOUND');
 

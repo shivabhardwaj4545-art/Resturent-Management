@@ -65,7 +65,7 @@ export async function createFloor(req: AuthenticatedRequest, res: Response, next
 export async function createSection(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { floorId } = req.params;
+    const floorId = String(req.params.floorId);
     const { name, sortOrder } = req.body;
     if (!name) throw new AppError('Section name is required.', 400, 'INVALID_SECTION');
 
@@ -131,7 +131,7 @@ export async function createTable(req: AuthenticatedRequest, res: Response, next
 export async function updateTable(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const existing = await prisma.restaurantTable.findFirst({ where: { id, restaurantId: restaurant.id } });
     if (!existing) throw new AppError('Table not found.', 404, 'TABLE_NOT_FOUND');
 
@@ -185,7 +185,7 @@ export async function mergeTables(req: AuthenticatedRequest, res: Response, next
 export async function splitTable(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
 
     await prisma.restaurantTable.updateMany({
       where: {
@@ -207,7 +207,7 @@ export async function splitTable(req: AuthenticatedRequest, res: Response, next:
 export async function getTableHistory(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const table = await prisma.restaurantTable.findFirst({ where: { id, restaurantId: restaurant.id } });
     if (!table) throw new AppError('Table not found.', 404, 'TABLE_NOT_FOUND');
 
@@ -294,7 +294,7 @@ export async function updateKotStatus(req: AuthenticatedRequest, res: Response, 
     if (disabledTabs.includes('kds')) {
       throw new AppError('Kitchen Display System (KDS) is disabled for this restaurant.', 403, 'KDS_DISABLED');
     }
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { status } = req.body; // PENDING, PREPARING, READY, SERVED, CANCELLED
 
     const kot = await prisma.kOT.findFirst({ where: { id, restaurantId: restaurant.id } });
@@ -318,7 +318,7 @@ export async function updateKotStatus(req: AuthenticatedRequest, res: Response, 
         where: { id: kot.orderId, status: { in: ['PENDING', 'CONFIRMED'] } },
         data: { status: 'PREPARING', preparingAt: now },
       });
-      emitOrderStatusUpdate(kot.orderId, restaurant.id, { orderId: kot.orderId, status: 'PREPARING' });
+      emitOrderStatusUpdate(kot.orderId, restaurant.id, { orderId: kot.orderId, status: 'PREPARING', updatedAt: now.toISOString() });
     } else if (status === 'READY') {
       const siblingKots = await prisma.kOT.findMany({ where: { orderId: kot.orderId, status: { not: 'CANCELLED' } } });
       if (siblingKots.every((k) => k.status === 'READY' || k.status === 'SERVED')) {
@@ -326,7 +326,7 @@ export async function updateKotStatus(req: AuthenticatedRequest, res: Response, 
           where: { id: kot.orderId },
           data: { status: 'READY', readyAt: now },
         });
-        emitOrderStatusUpdate(kot.orderId, restaurant.id, { orderId: kot.orderId, status: 'READY' });
+        emitOrderStatusUpdate(kot.orderId, restaurant.id, { orderId: kot.orderId, status: 'READY', updatedAt: now.toISOString() });
       }
     }
 
@@ -342,7 +342,7 @@ export async function updateKotStatus(req: AuthenticatedRequest, res: Response, 
 export async function updateKotItemStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { itemId } = req.params;
+    const itemId = String(req.params.itemId);
     const { status } = req.body;
 
     const item = await prisma.kOTItem.findFirst({

@@ -124,7 +124,7 @@ export async function openCashShift(req: AuthenticatedRequest, res: Response, ne
 export async function closeCashShift(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { closingBalance, notes } = req.body;
 
     const shift = await prisma.cashRegisterShift.findFirst({

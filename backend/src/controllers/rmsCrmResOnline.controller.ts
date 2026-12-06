@@ -72,7 +72,7 @@ export async function upsertCustomer(req: AuthenticatedRequest, res: Response, n
 export async function adjustCustomerPoints(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { points } = req.body; // positive to earn, negative to redeem
     const delta = Math.trunc(Number(points) || 0);
     if (delta === 0) throw new AppError('Non-zero points required.', 400, 'INVALID_POINTS');
@@ -112,7 +112,7 @@ export async function createComplaint(req: AuthenticatedRequest, res: Response, 
 export async function updateComplaint(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { status, resolution } = req.body;
     const existing = await prisma.customerComplaint.findFirst({ where: { id, restaurantId: restaurant.id } });
     if (!existing) throw new AppError('Complaint not found.', 404, 'COMPLAINT_NOT_FOUND');
@@ -173,7 +173,7 @@ export async function createCampaign(req: AuthenticatedRequest, res: Response, n
 export async function toggleCampaign(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const existing = await prisma.discountCampaign.findFirst({ where: { id, restaurantId: restaurant.id } });
     if (!existing) throw new AppError('Campaign not found.', 404, 'CAMPAIGN_NOT_FOUND');
 
@@ -269,7 +269,7 @@ export async function createReservation(req: AuthenticatedRequest, res: Response
 export async function updateReservationStatus(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { status } = req.body; // CONFIRMED, SEATED, COMPLETED, CANCELLED, NO_SHOW
 
     const existing = await prisma.reservation.findFirst({ where: { id, restaurantId: restaurant.id } });
@@ -329,7 +329,7 @@ export async function listOnlineOrders(req: AuthenticatedRequest, res: Response,
 export async function handleOnlineOrderAction(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { action, deliveryPartnerId, deliveryStatus } = req.body; // ACCEPT, REJECT, ASSIGN_DELIVERY, DISPATCH, DELIVERED
 
     const order = await prisma.order.findFirst({ where: { id, restaurantId: restaurant.id, deletedAt: null } });
@@ -358,7 +358,7 @@ export async function handleOnlineOrderAction(req: AuthenticatedRequest, res: Re
     }
 
     const updated = await prisma.order.update({ where: { id }, data: updateData });
-    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: updated.status });
+    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: updated.status, updatedAt: updated.updatedAt.toISOString() });
 
     res.json({ success: true, data: { order: updated } });
   } catch (err) {

@@ -304,7 +304,7 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
       if (tableId || tableNumber) {
         io.to(`restaurant:${restaurant.id}`).emit('table:updated', { tableId, tableNumber, status: 'ORDER_PLACED' });
         if (created.order.tableSessionId) {
-          emitTableSessionUpdate(restaurant.id, { sessionId: created.order.tableSessionId, tableNumber });
+          emitTableSessionUpdate(restaurant.id, String(tableNumber || created.order.tableNumber || ''), { sessionId: created.order.tableSessionId, tableNumber });
         }
       }
     }
@@ -445,7 +445,7 @@ export async function getFreePosTables(req: AuthenticatedRequest, res: Response,
 export async function resumeHeldOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
 
     const order = await prisma.order.findFirst({
       where: { id, restaurantId: restaurant.id, isHeld: true, deletedAt: null },
@@ -507,7 +507,7 @@ export async function resumeHeldOrder(req: AuthenticatedRequest, res: Response, 
       return ord;
     });
 
-    emitOrderStatusUpdate(updated.id, restaurant.id, { orderId: updated.id, status: 'CONFIRMED' });
+    emitOrderStatusUpdate(updated.id, restaurant.id, { orderId: updated.id, status: 'CONFIRMED', updatedAt: updated.updatedAt.toISOString() });
     res.json({ success: true, data: { order: updated } });
   } catch (err) {
     next(err);
@@ -517,7 +517,7 @@ export async function resumeHeldOrder(req: AuthenticatedRequest, res: Response, 
 export async function recordPosPayment(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { splits } = req.body; // [{ method: 'CASH'|'UPI'|'CREDIT_CARD'|'DEBIT_CARD'|'GATEWAY', amount: number, reference?: string }]
 
     if (!Array.isArray(splits) || splits.length === 0) {
@@ -670,9 +670,10 @@ export async function recordPosPayment(req: AuthenticatedRequest, res: Response,
       orderId: order.id,
       status: result.status,
       paymentStatus: result.paymentStatus,
+      updatedAt: result.updatedAt.toISOString(),
     });
     if (isFullyPaid && (order.tableSessionId || order.tableNumber)) {
-      emitTableSessionUpdate(restaurant.id, { sessionId: order.tableSessionId, tableNumber: order.tableNumber, status: 'COMPLETED' });
+      emitTableSessionUpdate(restaurant.id, String(order.tableNumber || ''), { sessionId: order.tableSessionId, tableNumber: order.tableNumber, status: 'COMPLETED' });
       const io = getSocketServer();
       if (io) io.to(`restaurant:${restaurant.id}`).emit('table:updated', { tableId: order.tableId, tableNumber: order.tableNumber, status: 'AVAILABLE' });
     }
@@ -686,7 +687,7 @@ export async function recordPosPayment(req: AuthenticatedRequest, res: Response,
 export async function transferOrderTable(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { targetTableId, targetTableNumber } = req.body;
 
     const order = await prisma.order.findFirst({
@@ -830,7 +831,7 @@ export async function mergePosOrders(req: AuthenticatedRequest, res: Response, n
 export async function refundPosOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { amount, reason } = req.body;
 
     const order = await prisma.order.findFirst({
@@ -870,7 +871,7 @@ export async function refundPosOrder(req: AuthenticatedRequest, res: Response, n
       return ord;
     });
 
-    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: 'CANCELLED', paymentStatus: 'REFUNDED' });
+    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: 'CANCELLED', paymentStatus: 'REFUNDED', updatedAt: updated.updatedAt.toISOString() });
     res.json({ success: true, data: { order: updated } });
   } catch (err) {
     next(err);
@@ -880,7 +881,7 @@ export async function refundPosOrder(req: AuthenticatedRequest, res: Response, n
 export async function cancelPosOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { reason } = req.body || {};
 
     const order = await prisma.order.findFirst({
@@ -960,9 +961,9 @@ export async function cancelPosOrder(req: AuthenticatedRequest, res: Response, n
       return ord;
     });
 
-    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: 'CANCELLED' });
+    emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: 'CANCELLED', updatedAt: updated.updatedAt.toISOString() });
     if (order.tableSessionId || order.tableNumber) {
-      emitTableSessionUpdate(restaurant.id, { sessionId: order.tableSessionId, tableNumber: order.tableNumber });
+      emitTableSessionUpdate(restaurant.id, String(order.tableNumber || ''), { sessionId: order.tableSessionId, tableNumber: order.tableNumber });
       const io = getSocketServer();
       if (io) io.to(`restaurant:${restaurant.id}`).emit('table:updated', { tableId: order.tableId, tableNumber: order.tableNumber, status: 'AVAILABLE' });
     }
@@ -976,7 +977,7 @@ export async function cancelPosOrder(req: AuthenticatedRequest, res: Response, n
 export async function addItemsToPosOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { items = [] } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
@@ -1162,7 +1163,7 @@ export async function addItemsToPosOrder(req: AuthenticatedRequest, res: Respons
 export async function updateMenuRmsFields(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   try {
     const restaurant = await resolveRmsRestaurant(req);
-    const { id } = req.params;
+    const id = String(req.params.id);
     const { costPrice, gstRate, hsnCode, stationCode, dineInPrice, takeawayPrice, deliveryPrice, isCombo, availableFrom, availableTo } = req.body;
 
     const existing = await prisma.menuItem.findFirst({
