@@ -39,7 +39,7 @@ async function resolveOrCreateTableSession(
   verificationCode: string;
   existingOrderId?: string;
 }> {
-  if (!rawTableNumber) {
+  if (!rawTableNumber || String(rawTableNumber).trim().toUpperCase() === 'UNKNOWN') {
     const code = await generateOrderVerificationCode(restaurantId);
     return { verificationCode: code };
   }

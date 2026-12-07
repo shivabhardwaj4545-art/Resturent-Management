@@ -1981,7 +1981,12 @@ export async function getSessionBill(
       const allTableSet = new Set<string>();
       defaultTables.forEach((t) => allTableSet.add(normalizeTableNumber(t)));
       customLocations.forEach((t) => allTableSet.add(normalizeTableNumber(t)));
-      formatted.forEach((s: any) => allTableSet.add(normalizeTableNumber(s.tableNumber)));
+      formatted.forEach((s: any) => {
+        const norm = normalizeTableNumber(s.tableNumber);
+        if (norm && norm.toUpperCase() !== 'UNKNOWN') {
+          allTableSet.add(norm);
+        }
+      });
 
       const sortedAllTables = Array.from(allTableSet)
         .filter((t) => !deletedLocations.includes(t.toLowerCase()))
