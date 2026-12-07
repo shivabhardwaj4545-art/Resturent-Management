@@ -129,30 +129,17 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
     const invoiceNumber = generateCode('INV');
 
     const created = await prisma.$transaction(async (tx) => {
-      // Sync TableSession for Walk-in / Dine-In orders with a real tableNumber
+      // Sync TableSession for Walk-in / Dine-In orders
       let linkedTableSessionId: string | null = null;
       const isUnknownTable = String(tableNumber || '').trim().toUpperCase() === 'UNKNOWN';
-      if (!isHeld && orderType === 'DINE_IN' && tableNumber && !isUnknownTable) {
-        const cleanTbl = String(tableNumber).replace(/^table\s*/i, '').trim();
-        const existingSession = await tx.tableSession.findFirst({
-          where: {
-            restaurantId: restaurant.id,
-            status: 'ACTIVE',
-            tableNumber: { in: [cleanTbl, `Table ${cleanTbl}`, String(tableNumber).trim()] },
-          },
-        });
-        if (existingSession) {
-          linkedTableSessionId = existingSession.id;
-          await tx.tableSession.update({
-            where: { id: existingSession.id },
-            data: { totalAmount: { increment: total } },
-          });
-        } else {
+      if (!isHeld && orderType === 'DINE_IN' && tableNumber) {
+        if (isUnknownTable) {
+          // Each UNKNOWN order gets its own independent TableSession (never merged)
           const code4 = String(Math.floor(1000 + Math.random() * 9000));
           const newSession = await tx.tableSession.create({
             data: {
               restaurantId: restaurant.id,
-              tableNumber: cleanTbl,
+              tableNumber: 'UNKNOWN',
               sessionCode: code4,
               tableAccessCode: code4,
               guestCount: 1,
@@ -163,6 +150,38 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
             },
           });
           linkedTableSessionId = newSession.id;
+        } else {
+          const cleanTbl = String(tableNumber).replace(/^table\s*/i, '').trim();
+          const existingSession = await tx.tableSession.findFirst({
+            where: {
+              restaurantId: restaurant.id,
+              status: 'ACTIVE',
+              tableNumber: { in: [cleanTbl, `Table ${cleanTbl}`, String(tableNumber).trim()] },
+            },
+          });
+          if (existingSession) {
+            linkedTableSessionId = existingSession.id;
+            await tx.tableSession.update({
+              where: { id: existingSession.id },
+              data: { totalAmount: { increment: total } },
+            });
+          } else {
+            const code4 = String(Math.floor(1000 + Math.random() * 9000));
+            const newSession = await tx.tableSession.create({
+              data: {
+                restaurantId: restaurant.id,
+                tableNumber: cleanTbl,
+                sessionCode: code4,
+                tableAccessCode: code4,
+                guestCount: 1,
+                status: 'ACTIVE',
+                paymentStatus: 'PENDING',
+                totalAmount: total,
+                notes: `Walk-in Guest (${guestName || 'POS'})`,
+              },
+            });
+            linkedTableSessionId = newSession.id;
+          }
         }
       }
 
@@ -304,9 +323,9 @@ export async function createPosOrder(req: AuthenticatedRequest, res: Response, n
       io.to(`restaurant:${restaurant.id}`).emit('kot:created', { orderId: created.order.id, kots: created.kots });
       if ((tableId || tableNumber) && String(tableNumber || '').trim().toUpperCase() !== 'UNKNOWN') {
         io.to(`restaurant:${restaurant.id}`).emit('table:updated', { tableId, tableNumber, status: 'ORDER_PLACED' });
-        if (created.order.tableSessionId) {
-          emitTableSessionUpdate(restaurant.id, String(tableNumber || created.order.tableNumber || ''), { sessionId: created.order.tableSessionId, tableNumber });
-        }
+      }
+      if (created.order.tableSessionId) {
+        emitTableSessionUpdate(restaurant.id, String(tableNumber || created.order.tableNumber || ''), { sessionId: created.order.tableSessionId, tableNumber });
       }
     }
 

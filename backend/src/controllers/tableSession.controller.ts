@@ -1890,15 +1890,18 @@ export async function getSessionBill(
       const standaloneByTable = new Map<string, any[]>();
       for (const o of standaloneOrders) {
         const cleanTable = normalizeTableNumber(o.tableNumber);
-        if (!activeSessionTableSet.has(cleanTable.toLowerCase())) {
-          if (!standaloneByTable.has(cleanTable)) {
-            standaloneByTable.set(cleanTable, []);
+        const isUnknown = cleanTable.toUpperCase() === 'UNKNOWN';
+        if (isUnknown || !activeSessionTableSet.has(cleanTable.toLowerCase())) {
+          const groupKey = isUnknown ? `UNKNOWN::${o.id}` : cleanTable;
+          if (!standaloneByTable.has(groupKey)) {
+            standaloneByTable.set(groupKey, []);
           }
-          standaloneByTable.get(cleanTable)!.push(o);
+          standaloneByTable.get(groupKey)!.push(o);
         }
       }
 
-      standaloneByTable.forEach((tableOrders, tableNum) => {
+      standaloneByTable.forEach((tableOrders, groupKey) => {
+        const tableNum = groupKey.startsWith('UNKNOWN::') ? 'UNKNOWN' : groupKey;
         const latestOrder = tableOrders[0];
         const tableTotal = tableOrders.reduce((sum, o) => sum + Number(o.total || 0), 0);
         const allPaid = tableOrders.every((o) => o.paymentStatus === 'PAID');
