@@ -287,9 +287,29 @@ export function OwnerSidebar({ mobileOpen = false, onMobileClose }: OwnerSidebar
               <Link
                 key={item.href}
                 href={item.href}
-                target={item.newTab ? '_blank' : undefined}
-                rel={item.newTab ? 'noopener noreferrer' : undefined}
-                onClick={onMobileClose}
+                onClick={(e) => {
+                  onMobileClose?.();
+                  if (item.newTab && typeof window !== 'undefined') {
+                    e.preventDefault();
+                    const winName = `ez_owner_${item.key}_tab`;
+                    const existingWin = window.open('', winName);
+                    if (existingWin) {
+                      try {
+                        if (
+                          existingWin.location?.href === 'about:blank' ||
+                          !existingWin.location?.pathname?.startsWith(item.href)
+                        ) {
+                          existingWin.location.href = item.href;
+                        }
+                      } catch {
+                        window.open(item.href, winName);
+                      }
+                      existingWin.focus();
+                    } else {
+                      window.open(item.href, winName)?.focus();
+                    }
+                  }
+                }}
                 className={`flex items-center gap-3.5 px-4 py-3 rounded-2xl text-sm font-bold transition-all ${
                   isActive
                     ? 'bg-primary text-primary-foreground shadow-md shadow-primary/20'

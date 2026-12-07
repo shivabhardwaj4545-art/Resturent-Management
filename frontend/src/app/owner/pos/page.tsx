@@ -91,7 +91,7 @@ export default function PosTerminalPage() {
 
   const [orderType, setOrderType] = useState('DINE_IN');
   const [tableId, setTableId] = useState('');
-  const [tableNumber, setTableNumber] = useState('');
+  const [tableNumber, setTableNumber] = useState('UNKNOWN');
   const [tableError, setTableError] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [guestPhone, setGuestPhone] = useState('');
@@ -243,7 +243,7 @@ export default function PosTerminalPage() {
   const filteredTodayOrders = todayStatusFilter === 'ALL'
     ? todayOrders
     : todayOrders.filter((o: any) => o.status === todayStatusFilter);
-  const nextBillNo = allOrders.length + 1;
+  const nextBillNo = todayOrders.length + 1;
 
   const filteredMenu = useMemo(() => {
     return menuItems.filter((m: any) => {
@@ -482,7 +482,7 @@ export default function PosTerminalPage() {
       setCartsByType((prev) => ({ ...prev, [orderType]: [] }));
       if (orderType === 'DINE_IN') {
         setTableId('');
-        setTableNumber('');
+        setTableNumber('UNKNOWN');
       }
       setOrderDiscount(0);
       setCouponCode('');
@@ -605,7 +605,7 @@ export default function PosTerminalPage() {
     setAddingToOrder(null);
     setCartsByType((prev) => ({ ...prev, [orderType]: [] }));
     setTableId('');
-    setTableNumber('');
+    setTableNumber('UNKNOWN');
     setGuestName('');
     setGuestPhone('');
     setOrderDiscount(0);
@@ -841,11 +841,8 @@ export default function PosTerminalPage() {
                     }}
                     className="w-full bg-transparent text-xs focus:outline-none cursor-pointer"
                   >
-                    <option value="" className="bg-card text-foreground">
-                      Select Table ({freeTables.length} free)
-                    </option>
                     <option value="UNKNOWN" className="bg-card text-foreground font-semibold">
-                      Unknown / Free Table (Always Available)
+                      Unknown / Free Table ({freeTables.length} free)
                     </option>
                     {freeTables.map((t) => (
                       <option key={t.tableNumber} value={t.tableNumber} className="bg-card text-foreground">

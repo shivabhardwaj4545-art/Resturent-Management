@@ -24,7 +24,7 @@ interface AuthState {
   setUser: (user: User, accessToken: string, loginRestaurantSlug?: string | null) => void;
   setAccessToken: (token: string | null) => void;
   updateUser: (updates: Partial<User>) => void;
-  logout: () => void;
+  logout: (broadcast?: boolean) => void;
   setBootstrapping: (loading: boolean) => void;
 }
 
@@ -71,7 +71,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  logout: () => {
+  logout: (broadcast) => {
+    const shouldBroadcast = broadcast !== false && (broadcast === true || get().isAuthenticated);
     setInMemoryAccessToken(null);
     set({
       user: null,
@@ -80,6 +81,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       isBootstrapping: false,
       loginRestaurantSlug: null,
     });
+    if (shouldBroadcast && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('ez_logout_at', String(Date.now()));
+      } catch {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('ez_auth_channel');
+          ch.postMessage({ type: 'LOGOUT' });
+          ch.close();
+        }
+      } catch {}
+    }
   },
 
   setBootstrapping: (isBootstrapping) => set({ isBootstrapping }),

@@ -49,11 +49,11 @@ export function AuthBootstrap({ children }: { children: React.ReactNode }) {
             }
           }
         } else {
-          if (isMounted) logout();
+          if (isMounted) logout(false);
         }
       } catch {
         if (isMounted) {
-          logout();
+          logout(false);
         }
       } finally {
         if (isMounted && useAuthStore.getState().isBootstrapping) {
@@ -64,8 +64,41 @@ export function AuthBootstrap({ children }: { children: React.ReactNode }) {
 
     bootstrap();
 
+    const handleRemoteLogout = () => {
+      logout(false);
+      if (typeof window !== 'undefined') {
+        const p = window.location.pathname || '';
+        if (p.startsWith('/owner') || p.startsWith('/admin') || p.startsWith('/kitchen')) {
+          window.location.replace('/login');
+        }
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'ez_logout_at') {
+        handleRemoteLogout();
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', onStorage);
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel('ez_auth_channel');
+        channel.onmessage = (ev) => {
+          if (ev.data?.type === 'LOGOUT') {
+            handleRemoteLogout();
+          }
+        };
+      }
+    }
+
     return () => {
       isMounted = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('storage', onStorage);
+      }
+      channel?.close();
     };
   }, [setUser, logout, setBootstrapping]);
 
