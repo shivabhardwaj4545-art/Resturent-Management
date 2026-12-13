@@ -186,23 +186,6 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Stats */}
-      <section className="py-16 px-6 border-y border-border">
-        <div className="max-w-4xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-8 text-center">
-          {[
-            { value: '500+', label: 'Restaurants' },
-            { value: '50K+', label: 'Orders/day' },
-            { value: '4.9★', label: 'Avg Rating' },
-            { value: '99.9%', label: 'Uptime' },
-          ].map((stat) => (
-            <div key={stat.label}>
-              <div className="font-display text-3xl font-black gradient-text">{stat.value}</div>
-              <div className="text-muted-foreground text-sm mt-1">{stat.label}</div>
-            </div>
-          ))}
-        </div>
-      </section>
-
       {/* Features */}
       <section id="features" className="py-24 px-6">
         <div className="max-w-6xl mx-auto">
@@ -288,7 +271,7 @@ export default function HomePage() {
               Ready to transform your restaurant?
             </h2>
             <p className="text-muted-foreground mb-8">
-              Join 500+ restaurants already using EZ- Restaurant to deliver better dining experiences.
+              Start using EZ- Restaurant to deliver faster, smarter dining experiences.
             </p>
             <div className="flex justify-center">
               <Link href="/register" className="btn-premium text-center px-8 py-3.5 text-base">

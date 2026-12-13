@@ -7,10 +7,11 @@ import { toast } from 'sonner';
 import { Printer, Plug, Plus, CheckCircle2, AlertCircle, TestTube2 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { OwnerPageShell } from '@/components/owner/OwnerPageShell';
+import { UrbanPiperPanel } from '@/components/owner/UrbanPiperPanel';
 
 export default function HardwareAndIntegrationsPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'integrations' | 'printers' | 'logs'>('integrations');
+  const [tab, setTab] = useState<'urbanpiper' | 'integrations' | 'printers' | 'logs'>('urbanpiper');
   const [showPrinterModal, setShowPrinterModal] = useState(false);
   const [editingProv, setEditingProv] = useState<string | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -52,6 +53,15 @@ export default function HardwareAndIntegrationsPage() {
     onError: (err: any) => toast.error(err?.response?.data?.error || 'Connection test failed'),
   });
 
+  const simulateOrderMutation = useMutation({
+    mutationFn: async (provider: string) => (await api.post(`/rms/integrations/${provider}/simulate-order`, {})).data,
+    onSuccess: (_d, provider) => {
+      toast.success(`Simulated ${provider} order sent! Check Live Orders.`);
+      qc.invalidateQueries({ queryKey: ['rms-integrations'] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || 'Failed to simulate order'),
+  });
+
   const createPrinterMutation = useMutation({
     mutationFn: async () => (await api.post('/rms/printers', printerForm)).data,
     onSuccess: () => {
@@ -87,7 +97,10 @@ export default function HardwareAndIntegrationsPage() {
         </div>
       </div>
 
-      <div className="flex gap-2 border-b border-border pb-2">
+      <div className="flex gap-2 border-b border-border pb-2 flex-wrap">
+        <button onClick={() => setTab('urbanpiper')} className={`px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-1.5 ${tab === 'urbanpiper' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
+          <Plug className="w-4 h-4" /> UrbanPiper (Zomato / Swiggy)
+        </button>
         <button onClick={() => setTab('integrations')} className={`px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-1.5 ${tab === 'integrations' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}>
           <Plug className="w-4 h-4" /> Third-Party APIs
         </button>
@@ -98,6 +111,8 @@ export default function HardwareAndIntegrationsPage() {
           Integration Logs
         </button>
       </div>
+
+      {tab === 'urbanpiper' && <UrbanPiperPanel />}
 
       {tab === 'integrations' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -121,6 +136,20 @@ export default function HardwareAndIntegrationsPage() {
                   <TestTube2 className="w-3.5 h-3.5" /> Test
                 </button>
               </div>
+              {intg.webhookPath && (
+                <div className="pt-2 border-t border-border/60 space-y-2">
+                  <p className="text-[10px] font-mono text-muted-foreground break-all">
+                    Webhook: {intg.webhookPath}
+                  </p>
+                  <button
+                    onClick={() => simulateOrderMutation.mutate(intg.provider)}
+                    disabled={simulateOrderMutation.isPending}
+                    className="w-full py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-60"
+                  >
+                    Simulate Live {intg.provider === 'ZOMATO' ? 'Zomato' : 'Swiggy'} Order
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>

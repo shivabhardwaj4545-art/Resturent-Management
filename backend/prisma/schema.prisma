@@ -252,6 +252,8 @@ model Restaurant {
   discountCampaigns    DiscountCampaign[]
   printerConfigs       PrinterConfig[]
   integrationConfigs   IntegrationConfig[]
+  urbanPiperAccounts   UrbanPiperAccount[]
+  urbanPiperStores     UrbanPiperStore[]
 
   @@index([slug])
   @@index([ownerId])
@@ -462,8 +464,29 @@ model Order {
   specialInstructions  String?
   channel              String        @default("POS") // POS, QR, ONLINE, ZOMATO, SWIGGY
   externalOrderId      String?
+  upOrderId            String?
+  merchantRefId        String?
+  nextStates           Json?
+  isTestOrder          Boolean       @default(false)
+  modifiedFrom         String?
+  modifiedTo           String?
+  platformDeliveryType String?
   deliveryPartnerId    String?
   deliveryStatus       String?
+  riderName            String?
+  riderPhone           String?
+  riderStatus          String?
+  hasUnmappedItems     Boolean       @default(false)
+  subtotalPaise        Int?
+  gstAmountPaise       Int?
+  totalPaise           Int?
+  payableAmountPaise   Int?
+  chargesPaise         Int?
+  discountPaise        Int?
+  cashToCollectPaise   Int?
+  aggregatorTaxes      Json?
+  aggregatorCharges    Json?
+  aggregatorExtras     Json?
   stockDeducted        Boolean       @default(false)
   acceptedAt           DateTime?
   servedAt             DateTime?
@@ -510,6 +533,8 @@ model Order {
   @@index([createdAt])
   @@index([restaurantId, status])
   @@index([restaurantId, createdAt])
+  @@index([upOrderId])
+  @@index([restaurantId, channel, externalOrderId])
   @@index([deletedAt])
   @@map("orders")
 }
@@ -2029,4 +2054,109 @@ model IntegrationLog {
 
   @@index([restaurantId, provider, createdAt])
   @@map("integration_logs")
+}
+
+// ── URBANPIPER POS-PARTNER INTEGRATION ─────────────────────────
+
+model UrbanPiperAccount {
+  id                    String    @id @default(cuid())
+  restaurantId          String?
+  bizId                 String    @unique
+  apiUsername           String
+  apiKeyEncrypted       String
+  webhookTokenHash      String
+  webhookTokenEncrypted String
+  env                   String    @default("SANDBOX") // SANDBOX | PRODUCTION
+  status                String    @default("ACTIVE")  // ACTIVE | INACTIVE
+  webhookRegisteredAt   DateTime?
+  lastReconciledAt      DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  restaurant Restaurant?       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  stores     UrbanPiperStore[]
+
+  @@index([restaurantId])
+  @@index([bizId])
+  @@map("urbanpiper_accounts")
+}
+
+model UrbanPiperStore {
+  id                    String   @id @default(cuid())
+  restaurantId          String
+  outletId              String?
+  accountId             String?
+  bizId                 String
+  refId                 String   @unique @db.VarChar(128)
+  upStoreId             String?
+  name                  String
+  city                  String
+  address               String
+  geoLatitude           Float?
+  geoLongitude          Float?
+  contactPhone          String
+  notificationPhones    Json     @default("[]")
+  notificationEmails    Json     @default("[]")
+  minPickupTime         Int      @default(900)
+  minDeliveryTime       Int      @default(1800)
+  active                Boolean  @default(true)
+  orderingEnabled       Boolean  @default(true)
+  timings               Json?
+  platformData          Json     @default("[]") // [{platform, platformStoreId, url}]
+  liveStatusPerPlatform Json     @default("{}") // {zomato: {enabled, editable, status, actionSrc}, swiggy: ...}
+  syncStatus            String   @default("DRAFT") // DRAFT | PENDING | SYNCED | FAILED
+  lastSyncRef           String?
+  lastSyncError         String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  restaurant Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  account    UrbanPiperAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@index([restaurantId])
+  @@index([bizId])
+  @@map("urbanpiper_stores")
+}
+
+model UrbanPiperEvent {
+  id          String    @id @default(cuid())
+  restaurantId String?
+  bizId       String
+  eventType   String
+  dedupeKey   String    @unique
+  payload     Json
+  headers     Json?
+  status      String    @default("RECEIVED") // RECEIVED | PROCESSED | FAILED
+  attempts    Int       @default(0)
+  lastError   String?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  job UrbanPiperJob?
+
+  @@index([bizId, eventType, createdAt])
+  @@index([restaurantId, status, createdAt])
+  @@map("urbanpiper_events")
+}
+
+model UrbanPiperJob {
+  id           String   @id @default(cuid())
+  eventId      String   @unique
+  restaurantId String?
+  bizId        String
+  eventType    String
+  status       String   @default("PENDING") // PENDING | PROCESSING | COMPLETED | FAILED
+  attempts     Int      @default(0)
+  maxAttempts  Int      @default(5)
+  runAfter     DateTime @default(now())
+  lastError    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  event UrbanPiperEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAfter])
+  @@index([bizId, status])
+  @@map("urbanpiper_jobs")
 }

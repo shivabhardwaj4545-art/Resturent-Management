@@ -90,7 +90,20 @@ import {
   listIntegrations,
   saveIntegration,
   testIntegration,
+  simulateAggregatorOrder,
 } from '../controllers/rmsIntegrations.controller';
+import {
+  getUrbanPiperStatus,
+  saveUrbanPiperAccount,
+  rotateUrbanPiperWebhookToken,
+  registerUrbanPiperWebhooks,
+  upsertUrbanPiperStore,
+  syncUrbanPiperStores,
+  toggleUrbanPiperStore,
+  pushUrbanPiperMenu,
+  toggleUrbanPiperItems,
+  syncUrbanPiperOrderStatus,
+} from '../controllers/urbanpiper.controller';
 
 const router = Router();
 
@@ -199,5 +212,18 @@ router.post('/printers/:id/test', testPrinter);
 router.get('/integrations', listIntegrations);
 router.put('/integrations/:provider', saveIntegration);
 router.post('/integrations/:provider/test', testIntegration);
+router.post('/integrations/:provider/simulate-order', simulateAggregatorOrder);
+
+// UrbanPiper POS-Partner Management
+router.get('/urbanpiper/status', getUrbanPiperStatus);
+router.put('/urbanpiper/account', saveUrbanPiperAccount);
+router.post('/urbanpiper/rotate-token', rotateUrbanPiperWebhookToken);
+router.post('/urbanpiper/register-webhooks', registerUrbanPiperWebhooks);
+router.post('/urbanpiper/stores', upsertUrbanPiperStore);
+router.post('/urbanpiper/stores/sync', syncUrbanPiperStores);
+router.post('/urbanpiper/stores/:refId/toggle', toggleUrbanPiperStore);
+router.post('/urbanpiper/menu/push', pushUrbanPiperMenu);
+router.post('/urbanpiper/items/toggle', toggleUrbanPiperItems);
+router.post('/urbanpiper/orders/:id/status', syncUrbanPiperOrderStatus);
 
 export default router;

@@ -1,0 +1,48 @@
+{
+  "info": {
+    "name": "EZRestro - UrbanPiper Sandbox",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "upBaseUrl", "value": "https://pos-int.urbanpiper.com" },
+    { "key": "apiBaseUrl", "value": "http://localhost:4000/api/v1" },
+    { "key": "bizId", "value": "YOUR_BIZ_ID" },
+    { "key": "apiUsername", "value": "YOUR_API_USERNAME" },
+    { "key": "apiKey", "value": "YOUR_API_KEY" },
+    { "key": "webhookToken", "value": "YOUR_WEBHOOK_TOKEN" }
+  ],
+  "item": [
+    {
+      "name": "1. Simulate UrbanPiper order_placed Webhook (Local)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-UPR-Biz-Id", "value": "{{bizId}}" },
+          { "key": "x_api_token", "value": "{{webhookToken}}" }
+        ],
+        "url": "{{apiBaseUrl}}/webhooks/urbanpiper/order_placed",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customer\": { \"name\": \"Sandbox Tester\", \"phone\": \"9876543210\" },\n  \"order\": {\n    \"details\": {\n      \"id\": \"UP-SANDBOX-1001\",\n      \"channel\": \"zomato\",\n      \"order_type\": \"delivery\",\n      \"order_subtotal\": 250,\n      \"order_total\": 262.5,\n      \"total_taxes\": 12.5,\n      \"ext_platforms\": [{ \"id\": \"ZOM-1001\", \"name\": \"zomato\", \"delivery_type\": \"aggregator\" }],\n      \"state\": \"Placed\",\n      \"is_test_order\": true,\n      \"can_reject_order\": true\n    },\n    \"items\": [\n      { \"merchant_id\": \"YOUR_MENU_ITEM_ID\", \"title\": \"Paneer Tikka\", \"quantity\": 1, \"price\": 250 }\n    ],\n    \"payment\": [{ \"option\": \"online\", \"amount\": 262.5 }],\n    \"store\": { \"merchant_ref_id\": \"outlet_main\" }\n  }\n}"
+        }
+      }
+    },
+    {
+      "name": "2. UrbanPiper Register Webhook (Staging)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "apikey {{apiUsername}}:{{apiKey}}" },
+          { "key": "X-UPR-Biz-Id", "value": "{{bizId}}" }
+        ],
+        "url": "{{upBaseUrl}}/external/api/v1/webhooks/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"active\": true,\n  \"event_type\": \"order_placed\",\n  \"url\": \"https://your-public-domain.com/api/v1/webhooks/urbanpiper/order_placed\",\n  \"headers\": { \"x_api_token\": \"{{webhookToken}}\" },\n  \"retrial_interval_units\": \"seconds\"\n}"
+        }
+      }
+    }
+  ]
+}

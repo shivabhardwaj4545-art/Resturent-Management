@@ -3,6 +3,9 @@ import { prisma } from '../lib/prisma';
 import { AppError } from '../utils/AppError';
 import { AuthenticatedRequest } from '../middlewares/auth.middleware';
 import { resolveRmsRestaurant } from '../utils/rmsContext';
+import { ingestAggregatorOrder, normalizeAggregatorProvider } from '../services/aggregator.service';
+import { urbanPiperService } from '../integrations/providers/urbanpiper/service';
+import { orderPlacedPayloadSchema } from '../integrations/providers/urbanpiper/types';
 
 const PROVIDERS = ['ZOMATO', 'SWIGGY', 'RAZORPAY', 'UPI', 'WHATSAPP', 'SMS', 'EMAIL', 'GOOGLE_MAPS', 'ACCOUNTING'];
 
@@ -91,6 +94,10 @@ export async function listIntegrations(req: AuthenticatedRequest, res: Response,
         settings: c?.settings ?? {},
         lastTestedAt: c?.lastTestedAt ?? null,
         lastError: c?.lastError ?? null,
+        webhookPath:
+          provider === 'ZOMATO' || provider === 'SWIGGY'
+            ? `/api/v1/webhooks/${provider.toLowerCase()}/${restaurant.id}`
+            : null,
       };
     });
 
@@ -202,6 +209,111 @@ export async function testIntegration(req: AuthenticatedRequest, res: Response, 
     });
 
     res.json({ success: true, data: { isConnected: updated.isConnected, lastTestedAt: updated.lastTestedAt } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function simulateAggregatorOrder(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const restaurant = await resolveRmsRestaurant(req);
+    const provider = normalizeAggregatorProvider(String(req.params.provider || ''));
+
+    const menuItems = await prisma.menuItem.findMany({
+      where: { restaurantId: restaurant.id, deletedAt: null },
+      orderBy: [{ isAvailable: 'desc' }, { createdAt: 'asc' }],
+      take: 2,
+      select: { id: true, name: true, price: true },
+    });
+
+    if (menuItems.length === 0) {
+      throw new AppError('Please add at least one menu item before simulating an order.', 400, 'NO_MENU_ITEMS');
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const upId = `UP-TEST-${Date.now().toString().slice(-6)}`;
+    const extId = `${provider === 'ZOMATO' ? 'ZOM' : 'SWG'}-${Date.now().toString().slice(-6)}`;
+    const sampleItem = menuItems[0];
+    const subtotal = sampleItem.price;
+    const tax = Math.round(subtotal * 0.05 * 100) / 100;
+    const total = Math.round((subtotal + tax) * 100) / 100;
+
+    // Exact UrbanPiper order_placed webhook shape with is_test_order: true
+    const simulatedPayload = orderPlacedPayloadSchema.parse({
+      customer: {
+        name: req.body?.customerName || `Test ${provider === 'ZOMATO' ? 'Zomato' : 'Swiggy'} Customer`,
+        phone: req.body?.customerPhone || '9876543210',
+        address: {
+          line_1: req.body?.deliveryAddress || 'Sector 18, Near Metro Gate 2',
+          city: 'New Delhi',
+          pincode: '110001',
+        },
+      },
+      order: {
+        details: {
+          id: upId,
+          channel: provider.toLowerCase(),
+          order_type: 'delivery',
+          order_subtotal: subtotal,
+          order_total: total,
+          payable_amount: total,
+          total_taxes: tax,
+          total_charges: 0,
+          discount: 0,
+          taxes: [{ title: 'GST 5%', rate: 5, value: tax, liability_on: 'merchant' }],
+          charges: [],
+          prep_time: { estimated: 20, adjustable: true, min_time: 10, max_time: 40 },
+          ext_platforms: [{ id: extId, name: provider.toLowerCase(), delivery_type: 'aggregator' }],
+          created: nowSec,
+          instructions: req.body?.specialInstructions || 'Simulated UrbanPiper test order',
+          state: 'Placed',
+          is_test_order: true,
+          can_reject_order: true,
+        },
+        items: [
+          {
+            merchant_id: sampleItem.id,
+            title: sampleItem.name,
+            quantity: 1,
+            price: sampleItem.price,
+            total: subtotal,
+            options_to_add: [],
+            taxes: [],
+            charges: [],
+          },
+        ],
+        payment: [{ option: req.body?.isCod ? 'cash' : 'online', amount: total }],
+        next_states: ['Acknowledged', 'Cancelled'],
+      },
+    });
+
+    const persisted = await urbanPiperService.persistOrderPlaced({
+      restaurantId: restaurant.id,
+      payload: simulatedPayload,
+    });
+
+    const event = await prisma.urbanPiperEvent.create({
+      data: {
+        restaurantId: restaurant.id,
+        bizId: `SIM-${restaurant.id.slice(-6)}`,
+        eventType: 'order_placed',
+        dedupeKey: `SIM:${upId}:${nowSec}`,
+        payload: simulatedPayload as object,
+        status: 'RECEIVED',
+      },
+    });
+
+    await urbanPiperService.processEvent(event.id);
+    const createdOrder = await prisma.order.findUnique({
+      where: { id: persisted.orderId },
+      include: { items: { include: { menuItem: { select: { name: true, image: true } } } } },
+    });
+
+    res.status(201).json({
+      success: true,
+      message: `Simulated ${provider} UrbanPiper test order created.`,
+      data: { order: createdOrder, order_ref_id: persisted.orderId },
+    });
   } catch (err) {
     next(err);
   }

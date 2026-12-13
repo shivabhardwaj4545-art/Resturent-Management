@@ -277,6 +277,30 @@ npm run docker:down
 
 ---
 
+## 🛵 UrbanPiper POS-Partner Integration (Zomato & Swiggy)
+
+EZRestro acts as the downstream POS/ERP connected to Zomato and Swiggy via **UrbanPiper**.
+
+### Environment Variables
+- `URBANPIPER_BASE_URL`: Staging is `https://pos-int.urbanpiper.com` (Production URL is provided by UrbanPiper after certification).
+- `CREDENTIAL_ENCRYPTION_KEY`: 64-character hex string (32 bytes) used for AES-256-GCM encryption of API keys and webhook tokens at rest.
+
+### Setup Steps
+1. Open **Owner Dashboard → Integrations → UrbanPiper (Zomato / Swiggy)**.
+2. Enter your `X-UPR-Biz-Id`, `API Username`, `API Key`, and environment (`SANDBOX` or `PRODUCTION`).
+3. Click **Register All 12 Webhooks** (uses `POST /external/api/v1/webhooks/`) or configure them manually in Atlas.
+4. Add your outlet mapping (`refId`, address, Zomato/Swiggy store IDs & URLs) and click **Sync Stores to UrbanPiper**.
+5. Click **Push Menu & Publish** to sync categories, items, variants, add-ons, and GST taxes.
+6. Run through `docs/urbanpiper-certification-checklist.md` and import `docs/urbanpiper-sandbox.postman_collection.json` for sandbox testing.
+
+### Manual Setup in Atlas (`atlas-pos-int.urbanpiper.com`)
+1. Log in to **Atlas** (`https://atlas-pos-int.urbanpiper.com` for staging) with the credentials emailed by `pos.support@urbanpiper.com`.
+2. Navigate to **Settings → Webhooks** and add one webhook per event (`order_placed`, `order_status_update`, `rider_status_update`, `inventory_update`, `store_creation`, `store_action`, `item_state_toggle`, `option_state_toggle`, `catalogue_timing_grp`, `hub_menu_publish`, `order_items_oos_processed`, `order_feature_action`).
+3. Set each URL to `https://<your-api-domain>/api/v1/webhooks/urbanpiper/<event_type>` and add custom header `x_api_token: <your-webhook-token>`.
+4. Place test orders from Atlas to verify live relay, rider updates, and status transitions.
+
+---
+
 ## 🤝 Contributing
 
 Contributions, issues, and feature requests are welcome!

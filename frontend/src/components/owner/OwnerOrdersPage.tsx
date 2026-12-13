@@ -67,6 +67,25 @@ type Order = {
   total: number;
   addressId: string | null;
   tableNumber: string | null;
+  channel?: string;
+  orderType?: string;
+  externalOrderId?: string | null;
+  upOrderId?: string | null;
+  nextStates?: string[] | null;
+  isTestOrder?: boolean;
+  modifiedFrom?: string | null;
+  modifiedTo?: string | null;
+  hasUnmappedItems?: boolean;
+  riderName?: string | null;
+  riderPhone?: string | null;
+  riderStatus?: string | null;
+  aggregatorExtras?: {
+    isModified?: boolean;
+    customerCancelledPending?: boolean;
+    customerCancelledTimeoutSecs?: number;
+    fromAggregator?: boolean;
+    reasonCode?: string | null;
+  } | null;
   guestName: string | null;
   guestPhone: string | null;
   createdAt: string;
@@ -643,6 +662,33 @@ export function OwnerOrdersPage() {
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-mono font-bold text-sm">#{order.id.slice(-8).toUpperCase()}</span>
+                            {(order.channel === 'ZOMATO' || order.channel === 'SWIGGY') && (
+                              <span
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-black border ${
+                                  order.channel === 'ZOMATO'
+                                    ? 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30'
+                                    : 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30'
+                                }`}
+                              >
+                                {order.channel}
+                                {order.externalOrderId ? ` • ${order.externalOrderId}` : ''}
+                              </span>
+                            )}
+                            {order.isTestOrder && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-purple-500/15 text-purple-600 border border-purple-500/30">
+                                TEST
+                              </span>
+                            )}
+                            {order.hasUnmappedItems && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-amber-500/20 text-amber-700 border border-amber-500/40">
+                                UNMAPPED_ITEM
+                              </span>
+                            )}
+                            {(order.modifiedFrom || order.aggregatorExtras?.isModified) && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-sky-500/15 text-sky-600 border border-sky-500/30">
+                                MODIFIED
+                              </span>
+                            )}
                             {order.verificationCode && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full font-mono font-black bg-primary/10 text-primary border border-primary/20">
                                 CODE #{order.verificationCode}
@@ -722,6 +768,49 @@ export function OwnerOrdersPage() {
                             <span>•</span>
                             <span className="truncate">{order.items.map((i) => `${i.menuItem?.name || 'Item'} (x${i.quantity})`).join(', ')}</span>
                           </p>
+                          {(order.riderName || order.riderStatus) && (
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400 mt-1 font-medium">
+                              🛵 Rider: {order.riderName || 'Assigned'} {order.riderPhone ? `(${order.riderPhone})` : ''} • {order.riderStatus || 'ACTIVE'}
+                            </p>
+                          )}
+                          {order.aggregatorExtras?.customerCancelledPending && (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              className="mt-2 p-2 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            >
+                              <span className="font-semibold text-rose-700 dark:text-rose-300">
+                                Customer requested cancellation (timeout: {order.aggregatorExtras.customerCancelledTimeoutSecs ?? 60}s)
+                              </span>
+                              <div className="flex gap-1.5">
+                                <button
+                                  onClick={async () => {
+                                    await api.post(`/rms/urbanpiper/orders/${order.id}/status`, {
+                                      newStatus: 'Cancelled',
+                                      reasonCode: 'unspecified',
+                                      acceptCustomerCancellation: true,
+                                    });
+                                    queryClient.invalidateQueries({ queryKey: ['owner-orders'] });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold"
+                                >
+                                  Accept Cancel
+                                </button>
+                                <button
+                                  onClick={async () => {
+                                    await api.post(`/rms/urbanpiper/orders/${order.id}/status`, {
+                                      newStatus: 'Cancelled',
+                                      reasonCode: 'unspecified',
+                                      acceptCustomerCancellation: false,
+                                    });
+                                    queryClient.invalidateQueries({ queryKey: ['owner-orders'] });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-border bg-background font-semibold"
+                                >
+                                  Reject Cancel
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         <div className="text-right flex-shrink-0">

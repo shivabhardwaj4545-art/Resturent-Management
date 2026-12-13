@@ -11,6 +11,7 @@ import { ensureDatabaseSeeded } from './utils/autoSeed';
 import { startKeepAliveJob } from './jobs/keepAlive.job';
 import { startSubscriptionCheckerJob } from './jobs/subscription.job';
 import { startTokenCleanupJob } from './jobs/tokenCleanup.job';
+import { startUrbanPiperJobs } from './jobs/urbanpiper.job';
 
 // Gracefully handle background disconnections / uncaught exceptions in production without crashing the server process
 process.on('unhandledRejection', (reason: any) => {
@@ -54,6 +55,7 @@ async function bootstrap() {
       logger.info(`🌍 Environment: ${process.env.NODE_ENV ?? 'development'}`);
       startKeepAliveJob();
       startTokenCleanupJob();
+      startUrbanPiperJobs();
     });
 
     // Initialize database & redis in parallel after server is already listening

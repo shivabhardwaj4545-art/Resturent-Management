@@ -4,6 +4,7 @@ import { AppError } from '../utils/AppError';
 import { AuthenticatedRequest } from '../middlewares/auth.middleware';
 import { resolveRmsRestaurant } from '../utils/rmsContext';
 import { emitOrderStatusUpdate, getSocketServer } from '../services/socket.service';
+import { urbanPiperService } from '../integrations/providers/urbanpiper/service';
 
 // ── CRM & LOYALTY ─────────────────────────────────────────────
 
@@ -359,6 +360,25 @@ export async function handleOnlineOrderAction(req: AuthenticatedRequest, res: Re
 
     const updated = await prisma.order.update({ where: { id }, data: updateData });
     emitOrderStatusUpdate(id, restaurant.id, { orderId: id, status: updated.status, updatedAt: updated.updatedAt.toISOString() });
+
+    if (order.upOrderId) {
+      const actionToUpStatus: Record<string, 'Acknowledged' | 'Dispatched' | 'Completed' | 'Cancelled'> = {
+        ACCEPT: 'Acknowledged',
+        DISPATCH: 'Dispatched',
+        DELIVERED: 'Completed',
+        REJECT: 'Cancelled',
+      };
+      const upStatus = actionToUpStatus[String(action)];
+      if (upStatus) {
+        await urbanPiperService.syncOrderStatus({
+          restaurantId: restaurant.id,
+          orderId: id,
+          newStatus: upStatus,
+          reasonCode: req.body?.reasonCode,
+          prepTimeMins: req.body?.prepTimeMins ? Number(req.body.prepTimeMins) : undefined,
+        }).catch(() => {});
+      }
+    }
 
     res.json({ success: true, data: { order: updated } });
   } catch (err) {
