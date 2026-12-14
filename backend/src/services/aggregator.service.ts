@@ -83,7 +83,7 @@ export async function ingestAggregatorOrder(params: {
     include: {
       items: {
         include: {
-          menuItem: { select: { name: true, imageUrl: true } },
+          menuItem: { select: { name: true, image: true } },
         },
       },
     },
@@ -184,7 +184,7 @@ export async function ingestAggregatorOrder(params: {
     include: {
       items: {
         include: {
-          menuItem: { select: { name: true, imageUrl: true } },
+          menuItem: { select: { name: true, image: true } },
         },
       },
     },
