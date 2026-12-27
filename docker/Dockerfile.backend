@@ -53,4 +53,4 @@ WORKDIR /app/backend
 EXPOSE 4000
 
 # Start server: run prisma db push directly using node to create tables, then launch express
-CMD ["sh", "-c", "node /app/node_modules/prisma/build/index.js db push --schema=/app/backend/prisma/schema.prisma --skip-generate --accept-data-loss; node dist/index.js"]
+CMD ["sh", "-c", "node /app/node_modules/prisma/build/index.js db push --schema=/app/backend/prisma/schema.prisma --skip-generate; node dist/index.js"]

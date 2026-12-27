@@ -120,8 +120,8 @@ async function initializeBackgroundServices() {
         const schemaPath = possibleSchemaPaths.find((p) => fs.existsSync(p)) || 'prisma/schema.prisma';
 
         const cmd = prismaCliPath.startsWith('npx')
-          ? `npx prisma db push --schema="${schemaPath}" --skip-generate --accept-data-loss`
-          : `node "${prismaCliPath}" db push --schema="${schemaPath}" --skip-generate --accept-data-loss`;
+          ? `npx prisma db push --schema="${schemaPath}" --skip-generate`
+          : `node "${prismaCliPath}" db push --schema="${schemaPath}" --skip-generate`;
 
         logger.info(`Running schema push: ${cmd}`);
         execSync(cmd, {

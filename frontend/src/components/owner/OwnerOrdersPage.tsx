@@ -789,7 +789,7 @@ export function OwnerOrdersPage() {
                                       reasonCode: 'unspecified',
                                       acceptCustomerCancellation: true,
                                     });
-                                    queryClient.invalidateQueries({ queryKey: ['owner-orders'] });
+                                    qc.invalidateQueries({ queryKey: ['owner-orders'] });
                                   }}
                                   className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-semibold"
                                 >
@@ -802,7 +802,7 @@ export function OwnerOrdersPage() {
                                       reasonCode: 'unspecified',
                                       acceptCustomerCancellation: false,
                                     });
-                                    queryClient.invalidateQueries({ queryKey: ['owner-orders'] });
+                                    qc.invalidateQueries({ queryKey: ['owner-orders'] });
                                   }}
                                   className="px-2.5 py-1 rounded-lg border border-border bg-background font-semibold"
                                 >
