@@ -56,6 +56,8 @@ import {
   getOwnerSubscription,
   buyOwnerSubscription,
   createOwnerSubscriptionOrder,
+  getOwnerSubscriptionCheckoutDetails,
+  refreshOwnerSubscriptionCheckout,
   verifyOwnerSubscriptionPayment,
   getOwnerUpiAccount,
   registerOwnerUpiAccount,
@@ -178,6 +180,8 @@ router.get('/analytics', getAnalytics);
 router.get('/subscription', getOwnerSubscription);
 router.post('/subscription/buy', buyOwnerSubscription);
 router.post('/subscription/create-order', createOwnerSubscriptionOrder);
+router.get('/subscription/:id/checkout-details', getOwnerSubscriptionCheckoutDetails);
+router.post('/subscription/:id/refresh-checkout', refreshOwnerSubscriptionCheckout);
 router.post('/subscription/verify-payment', verifyOwnerSubscriptionPayment);
 
 export default router;

@@ -734,9 +734,20 @@ export async function getSubscriptionPlans(_req: AuthenticatedRequest, res: Resp
           },
         },
         orderBy: { createdAt: 'desc' },
-        take: 100,
         include: {
           plan: true,
+          transactions: {
+            orderBy: { createdAt: 'desc' },
+            take: 10,
+            select: {
+              id: true,
+              status: true,
+              amount: true,
+              razorpayPaymentId: true,
+              paidAt: true,
+              createdAt: true,
+            },
+          },
           restaurant: {
             select: {
               id: true,

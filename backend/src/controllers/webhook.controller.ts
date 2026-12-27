@@ -43,39 +43,51 @@ export async function handleRazorpayWebhook(
       const paymentEntity = payload.payment?.entity;
 
       if (!subEntity) {
-        logger.warn('⚠️ Webhook missing subscription entity');
-        res.status(200).json({ success: true, message: 'Missing subscription entity' });
-        return;
+        throw new AppError('Razorpay subscription webhook is missing its subscription entity.', 400, 'SUBSCRIPTION_ENTITY_REQUIRED');
       }
 
       const razorpaySubscriptionId = subEntity.id;
-      const notes = subEntity.notes || {};
-      const restaurantId = notes.restaurantId;
-
-      // Find target subscription by razorpaySubscriptionId or restaurantId
       const subscription = await prisma.restaurantSubscription.findFirst({
-        where: {
-          OR: [
-            { razorpaySubscriptionId },
-            ...(restaurantId ? [{ restaurantId, isActive: true }] : []),
-          ],
-        },
+        where: { razorpaySubscriptionId },
         include: { restaurant: true, plan: true },
-        orderBy: { createdAt: 'desc' },
       });
 
       if (!subscription) {
-        logger.warn(`⚠️ Subscription record not found for: ${razorpaySubscriptionId}`);
+        logger.warn(`Razorpay subscription record not found for: ${razorpaySubscriptionId}`);
         res.status(200).json({ success: true, message: 'Subscription record not found' });
         return;
       }
+      if (!subscription.razorpayPlanId || subEntity.plan_id !== subscription.razorpayPlanId) {
+        throw new AppError('Razorpay subscription plan does not match the stored plan.', 400, 'SUBSCRIPTION_PLAN_MISMATCH');
+      }
 
       const now = new Date();
+      const periodDays = subscription.billingCycle === 'YEARLY' ? 365 : subscription.billingCycle === 'HALF_YEARLY' ? 180 : 30;
+      const providerCurrentEnd = subEntity.current_end ? new Date(subEntity.current_end * 1000) : null;
+      const currentEnd = providerCurrentEnd || subscription.expiresAt;
+      const billingPeriodEnd = providerCurrentEnd || new Date(now.getTime() + periodDays * 24 * 60 * 60 * 1000);
+      const activateSubscription = event === 'subscription.authenticated' ||
+        event === 'subscription.activated' ||
+        event === 'subscription.charged';
 
-      if (event === 'subscription.charged' || event === 'subscription.activated') {
-        const amountInPaise = paymentEntity?.amount || (subscription.amount * 100);
-        const amount = amountInPaise / 100;
-        const currentEnd = subEntity.current_end ? new Date(subEntity.current_end * 1000) : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+      if (event === 'subscription.charged') {
+        if (
+          !paymentEntity?.id ||
+          paymentEntity.subscription_id !== razorpaySubscriptionId ||
+          paymentEntity.status !== 'captured' ||
+          paymentEntity.amount !== Math.round(subscription.amount * 100) ||
+          paymentEntity.currency !== 'INR'
+        ) {
+          throw new AppError('Razorpay recurring charge does not match the stored subscription.', 400, 'SUBSCRIPTION_CHARGE_MISMATCH');
+        }
+
+        const alreadyRecorded = await prisma.subscriptionTransaction.findFirst({
+          where: { razorpayPaymentId: paymentEntity.id },
+          select: { id: true, subscriptionId: true },
+        });
+        if (alreadyRecorded && alreadyRecorded.subscriptionId !== subscription.id) {
+          throw new AppError('Razorpay payment is already linked to another subscription.', 409, 'PAYMENT_ALREADY_LINKED');
+        }
 
         await prisma.$transaction(async (tx) => {
           await tx.restaurantSubscription.update({
@@ -85,35 +97,37 @@ export async function handleRazorpayWebhook(
               paymentStatus: 'PAID',
               status: 'ACTIVE',
               razorpaySubscriptionId,
-              razorpayPaymentId: paymentEntity?.id || subscription.razorpayPaymentId,
-              expiresAt: currentEnd,
+              razorpayPaymentId: paymentEntity.id,
+              expiresAt: billingPeriodEnd,
             },
           });
 
-          await tx.subscriptionTransaction.create({
-            data: {
-              subscriptionId: subscription.id,
-              restaurantId: subscription.restaurantId,
-              amount,
-              currency: 'INR',
-              razorpayPaymentId: paymentEntity?.id || null,
-              status: 'SUCCESS',
-              paidAt: now,
-              rawResponse: payload,
-            },
-          });
-
-          await tx.subscriptionAuditLog.create({
-            data: {
-              subscriptionId: subscription.id,
-              action: event === 'subscription.charged' ? 'RENEWED' : 'ACTIVATED',
-              details: {
-                event,
-                amount,
-                expiresAt: currentEnd.toISOString(),
+          if (!alreadyRecorded) {
+            await tx.subscriptionTransaction.create({
+              data: {
+                subscriptionId: subscription.id,
+                restaurantId: subscription.restaurantId,
+                amount: paymentEntity.amount / 100,
+                currency: paymentEntity.currency,
+                razorpayPaymentId: paymentEntity.id,
+                status: 'SUCCESS',
+                paidAt: now,
+                rawResponse: payload,
               },
-            },
-          });
+            });
+
+            await tx.subscriptionAuditLog.create({
+              data: {
+                subscriptionId: subscription.id,
+                action: 'RENEWED',
+                details: {
+                  event,
+                  amount: paymentEntity.amount / 100,
+                  expiresAt: billingPeriodEnd.toISOString(),
+                },
+              },
+            });
+          }
 
           await tx.restaurant.update({
             where: { id: subscription.restaurantId },
@@ -121,7 +135,42 @@ export async function handleRazorpayWebhook(
           });
         });
 
-        logger.info(`[Razorpay Webhook Success] Subscription ${subscription.id} renewed until ${currentEnd.toISOString()}`);
+        logger.info(`[Razorpay Webhook Success] Subscription ${subscription.id} renewed until ${billingPeriodEnd.toISOString()}`);
+      } else if (activateSubscription) {
+        await prisma.$transaction(async (tx) => {
+          await tx.restaurantSubscription.update({
+            where: { id: subscription.id },
+            data: {
+              isActive: true,
+              paymentStatus: 'PAID',
+              status: 'ACTIVE',
+              razorpaySubscriptionId,
+              expiresAt: billingPeriodEnd,
+            },
+          });
+          await tx.restaurantSubscription.updateMany({
+            where: { restaurantId: subscription.restaurantId, isActive: true, id: { not: subscription.id } },
+            data: { isActive: false, status: 'EXPIRED' },
+          });
+          await tx.restaurant.update({
+            where: { id: subscription.restaurantId },
+            data: { isSuspended: false, isOpen: true },
+          });
+          await tx.subscriptionAuditLog.create({
+            data: {
+              subscriptionId: subscription.id,
+              action: 'ACTIVATED',
+              details: { event, expiresAt: billingPeriodEnd.toISOString() },
+            },
+          });
+        });
+      } else if (event === 'subscription.pending') {
+        if (!subscription.isActive) {
+          await prisma.restaurantSubscription.update({
+            where: { id: subscription.id },
+            data: { status: 'PENDING' },
+          });
+        }
       } else if (event === 'subscription.halted') {
         await prisma.$transaction(async (tx) => {
           await tx.restaurantSubscription.update({
@@ -136,12 +185,27 @@ export async function handleRazorpayWebhook(
               details: { reason: 'Recurring mandate charge failed multiple times' },
             },
           });
+          const otherActiveSubscription = await tx.restaurantSubscription.findFirst({
+            where: { restaurantId: subscription.restaurantId, isActive: true },
+            select: { id: true },
+          });
+          if (!otherActiveSubscription) {
+            await tx.restaurant.update({
+              where: { id: subscription.restaurantId },
+              data: { isSuspended: true },
+            });
+          }
         });
       } else if (event === 'subscription.cancelled') {
         await prisma.$transaction(async (tx) => {
           await tx.restaurantSubscription.update({
             where: { id: subscription.id },
-            data: { status: 'CANCELLED', cancelledAt: now },
+            data: {
+              status: 'CANCELLED',
+              cancelledAt: now,
+              expiresAt: currentEnd,
+              isActive: currentEnd > now,
+            },
           });
 
           await tx.subscriptionAuditLog.create({
@@ -152,7 +216,118 @@ export async function handleRazorpayWebhook(
             },
           });
         });
+      } else if (event === 'subscription.completed') {
+        await prisma.$transaction(async (tx) => {
+          await tx.restaurantSubscription.update({
+            where: { id: subscription.id },
+            data: { status: 'EXPIRED', isActive: false, expiresAt: currentEnd },
+          });
+          const otherActiveSubscription = await tx.restaurantSubscription.findFirst({
+            where: { restaurantId: subscription.restaurantId, isActive: true },
+            select: { id: true },
+          });
+          if (!otherActiveSubscription) {
+            await tx.restaurant.update({
+              where: { id: subscription.restaurantId },
+              data: { isSuspended: true },
+            });
+          }
+          await tx.subscriptionAuditLog.create({
+            data: {
+              subscriptionId: subscription.id,
+              action: 'EXPIRED',
+              details: { event, expiredAt: currentEnd.toISOString() },
+            },
+          });
+        });
       }
+
+      res.status(200).json({ success: true });
+      return;
+    }
+
+    if (event === 'payment.failed') {
+      const paymentEntity = payload.payment?.entity;
+      if (!paymentEntity?.id) {
+        throw new AppError('Razorpay failed-payment webhook is missing its payment ID.', 400, 'PAYMENT_ID_REQUIRED');
+      }
+
+      const subscription = paymentEntity.subscription_id
+        ? await prisma.restaurantSubscription.findFirst({
+            where: { razorpaySubscriptionId: paymentEntity.subscription_id },
+          })
+        : paymentEntity.order_id
+          ? await prisma.restaurantSubscription.findFirst({
+              where: { razorpayOrderId: paymentEntity.order_id },
+            })
+          : null;
+
+      if (!subscription) {
+        res.status(200).json({ success: true, message: 'No matching subscription payment' });
+        return;
+      }
+      if (
+        paymentEntity.amount !== Math.round(subscription.amount * 100) ||
+        paymentEntity.currency !== 'INR'
+      ) {
+        throw new AppError('Failed Razorpay payment does not match the stored subscription.', 400, 'SUBSCRIPTION_PAYMENT_MISMATCH');
+      }
+
+      const existingTransaction = await prisma.subscriptionTransaction.findFirst({
+        where: { razorpayPaymentId: paymentEntity.id },
+        select: { id: true, subscriptionId: true, status: true },
+      });
+      if (existingTransaction && existingTransaction.subscriptionId !== subscription.id) {
+        throw new AppError('Razorpay payment is already linked to another subscription.', 409, 'PAYMENT_ALREADY_LINKED');
+      }
+      if (existingTransaction?.status === 'SUCCESS') {
+        logger.warn(`Ignoring failed webhook for already captured Razorpay payment: ${paymentEntity.id}`);
+        res.status(200).json({ success: true });
+        return;
+      }
+
+      await prisma.$transaction(async (tx) => {
+        if (!existingTransaction) {
+          await tx.subscriptionTransaction.create({
+            data: {
+              subscriptionId: subscription.id,
+              restaurantId: subscription.restaurantId,
+              amount: paymentEntity.amount / 100,
+              currency: paymentEntity.currency,
+              razorpayPaymentId: paymentEntity.id,
+              razorpayOrderId: paymentEntity.order_id || null,
+              status: 'FAILED',
+              rawResponse: payload,
+            },
+          });
+        } else if (existingTransaction.status !== 'FAILED') {
+          await tx.subscriptionTransaction.update({
+            where: { id: existingTransaction.id },
+            data: {
+              status: 'FAILED',
+              rawResponse: payload,
+            },
+          });
+        }
+
+        if (!existingTransaction || existingTransaction.status !== 'FAILED') {
+          await tx.subscriptionAuditLog.create({
+            data: {
+              subscriptionId: subscription.id,
+              action: 'PAYMENT_FAILED',
+              details: {
+                razorpayPaymentId: paymentEntity.id,
+                reason: paymentEntity.error_description || paymentEntity.error_reason || 'Payment failed',
+              },
+            },
+          });
+        }
+
+        await tx.restaurantSubscription.update({
+          where: { id: subscription.id },
+          data: { paymentStatus: 'FAILED' },
+        });
+      });
 
       res.status(200).json({ success: true });
       return;
@@ -163,7 +338,8 @@ export async function handleRazorpayWebhook(
     // ============================================================
     if (event === 'order.paid' || event === 'payment.captured') {
       const razorpayOrderId = payload.order?.entity?.id || payload.payment?.entity?.order_id;
-      const razorpayPaymentId = payload.payment?.entity?.id;
+      const paymentEntity = payload.payment?.entity;
+      const razorpayPaymentId = paymentEntity?.id;
 
       if (!razorpayOrderId) {
         res.status(200).json({ success: true, message: 'No action taken: missing razorpayOrderId' });
@@ -171,28 +347,58 @@ export async function handleRazorpayWebhook(
       }
 
       // Check if this is a SaaS subscription order
-      let subOrder = await prisma.restaurantSubscription.findFirst({
+      const subOrder = await prisma.restaurantSubscription.findFirst({
         where: { razorpayOrderId },
       });
 
-      if (!subOrder && (payload.order?.entity?.notes?.restaurantId || payload.payment?.entity?.notes?.restaurantId)) {
-        const restId = payload.order?.entity?.notes?.restaurantId || payload.payment?.entity?.notes?.restaurantId;
-        subOrder = await prisma.restaurantSubscription.findFirst({
-          where: { restaurantId: restId, paymentStatus: 'PENDING' },
-          orderBy: { createdAt: 'desc' },
-        });
-      }
-
       if (subOrder) {
+        if (
+          !razorpayPaymentId ||
+          paymentEntity?.status !== 'captured' ||
+          paymentEntity?.order_id !== razorpayOrderId ||
+          paymentEntity?.amount !== Math.round(subOrder.amount * 100) ||
+          paymentEntity?.currency !== 'INR'
+        ) {
+          throw new AppError('Razorpay subscription payment does not match the pending order.', 400, 'SUBSCRIPTION_PAYMENT_MISMATCH');
+        }
+
+        if (subOrder.paymentStatus === 'PAID') {
+          if (subOrder.razorpayPaymentId !== razorpayPaymentId) {
+            throw new AppError('Subscription order was completed with another payment.', 409, 'SUBSCRIPTION_ALREADY_COMPLETED');
+          }
+          res.status(200).json({ success: true, message: 'Subscription payment was already processed' });
+          return;
+        }
+        if (subOrder.paymentStatus !== 'PENDING' || subOrder.status !== 'PENDING') {
+          throw new AppError('Subscription order is no longer pending.', 409, 'SUBSCRIPTION_NOT_PENDING');
+        }
+
+        const now = new Date();
+        const durationInDays = Math.round(
+          (subOrder.expiresAt.getTime() - subOrder.startsAt.getTime()) / (24 * 60 * 60 * 1000)
+        );
+        if (![30, 90, 180, 365].includes(durationInDays)) {
+          throw new AppError('Stored subscription duration is invalid.', 500, 'INVALID_SUBSCRIPTION_DURATION');
+        }
+
         await prisma.$transaction(async (tx) => {
-          await tx.restaurantSubscription.update({
-            where: { id: subOrder.id },
+          const updateResult = await tx.restaurantSubscription.updateMany({
+            where: { id: subOrder.id, paymentStatus: 'PENDING', status: 'PENDING' },
             data: {
               paymentStatus: 'PAID',
               isActive: true,
               status: 'ACTIVE',
               razorpayPaymentId,
+              startsAt: now,
+              expiresAt: new Date(now.getTime() + durationInDays * 24 * 60 * 60 * 1000),
             },
+          });
+          if (updateResult.count !== 1) {
+            throw new AppError('Subscription order is no longer pending.', 409, 'SUBSCRIPTION_NOT_PENDING');
+          }
+          await tx.restaurantSubscription.updateMany({
+            where: { restaurantId: subOrder.restaurantId, isActive: true, id: { not: subOrder.id } },
+            data: { isActive: false, status: 'EXPIRED' },
           });
 
           await tx.subscriptionTransaction.create({
@@ -205,6 +411,13 @@ export async function handleRazorpayWebhook(
               razorpayOrderId,
               status: 'SUCCESS',
               paidAt: new Date(),
+            },
+          });
+          await tx.subscriptionAuditLog.create({
+            data: {
+              subscriptionId: subOrder.id,
+              action: 'ACTIVATED',
+              details: { event, razorpayPaymentId },
             },
           });
 

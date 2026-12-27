@@ -16,6 +16,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://ezrestro.online'),
   title: {
     default: 'EZ- Restaurant — Order. Track. Enjoy.',
     template: '%s | EZ- Restaurant',
@@ -27,7 +28,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     locale: 'en_IN',
-    url: 'https://qrrestaurant.com',
+    url: 'https://ezrestro.online',
     title: 'EZ- Restaurant — Order. Track. Enjoy.',
     description: 'Scan a QR code and order food seamlessly. No app required.',
     siteName: 'EZ- Restaurant',

@@ -28,13 +28,13 @@ Include it in the \`Authorization\` header: \`Bearer <token>\`
       `,
       contact: {
         name: 'EZ- Restaurant Support',
-        email: 'support@qrrestaurant.com',
+        email: 'ssharma636076@gmail.com',
       },
       license: { name: 'MIT' },
     },
     servers: [
       { url: 'http://localhost:4000/api/v1', description: 'Development server' },
-      { url: 'https://api.qrrestaurant.com/api/v1', description: 'Production server' },
+      { url: 'https://ezrestro.online/api/v1', description: 'Production server' },
     ],
     components: {
       securitySchemes: {

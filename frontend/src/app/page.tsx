@@ -291,8 +291,13 @@ export default function HomePage() {
             </div>
             <span className="font-display font-bold text-foreground">EZ- Restaurant</span>
           </div>
-          <p className="text-muted-foreground text-sm">© 2024 EZ- Restaurant SaaS. Built with ❤️ in India.</p>
-          <div className="flex gap-6 text-sm text-muted-foreground">
+          <p className="text-muted-foreground text-sm">© {new Date().getFullYear()} EZ- Restaurant SaaS. Built with ❤️ in India.</p>
+          <div className="flex flex-wrap justify-center gap-x-6 gap-y-3 text-sm text-muted-foreground">
+            <Link href="/privacy-policy" className="hover:text-foreground transition-colors">Privacy</Link>
+            <Link href="/terms" className="hover:text-foreground transition-colors">Terms</Link>
+            <Link href="/cancellation-refunds" className="hover:text-foreground transition-colors">Refunds</Link>
+            <Link href="/service-delivery" className="hover:text-foreground transition-colors">Service Delivery</Link>
+            <Link href="/contact" className="hover:text-foreground transition-colors">Contact</Link>
             {(!mounted || !user) && (
               <>
                 <Link href="/login" className="hover:text-foreground transition-colors">For Restaurants</Link>

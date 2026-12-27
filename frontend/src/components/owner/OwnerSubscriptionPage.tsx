@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  CreditCard, CheckCircle2, AlertTriangle, Clock, Sparkles,
+  CreditCard, CheckCircle2, AlertTriangle, Clock, Sparkles, Save,
   ShieldCheck, ArrowRight, RefreshCw, Menu, Check, Zap,
   Store, Calendar, ShieldAlert, Award, Star, Loader2, HelpCircle, X
 } from 'lucide-react';
@@ -27,9 +27,23 @@ type Subscription = {
   startsAt: string;
   expiresAt: string;
   isActive: boolean;
+  status?: string;
   paymentStatus?: string;
   paymentMethod?: string;
+  billingCycle?: string | null;
   amount?: number;
+  razorpaySubscriptionId?: string | null;
+  razorpayOrderId?: string | null;
+  razorpayPaymentId?: string | null;
+  transactions?: Array<{
+    id: string;
+    amount: number;
+    currency: string;
+    status: string;
+    razorpayPaymentId?: string | null;
+    paidAt?: string | null;
+    createdAt: string;
+  }>;
   plan: Plan;
 };
 
@@ -114,18 +128,28 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
   return labels.length > 0 ? labels : Object.keys(features);
 }
 
+function normalizeIndianMobile(phone?: string | null): string {
+  const digits = phone?.replace(/\D/g, '') || '';
+  return digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+}
+
 export function OwnerSubscriptionPage() {
   const qc = useQueryClient();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [selectedDuration, setSelectedDuration] = useState<Record<string, number>>({});
   const [subscribingPlanId, setSubscribingPlanId] = useState<string | null>(null);
+  const [isOpeningCheckout, setIsOpeningCheckout] = useState(false);
+  const [paymentFailureMessage, setPaymentFailureMessage] = useState<string | null>(null);
+  const [billingPhone, setBillingPhone] = useState('');
+  const [selectedDuration, setSelectedDuration] = useState<Record<string, number>>({});
   const [selectedPlatformFilter, setSelectedPlatformFilter] = useState<'ALL' | 'FREE' | 'PAID' | 'ENTERPRISE'>('ALL');
   const [showEnterpriseModal, setShowEnterpriseModal] = useState<Plan | null>(null);
   const [recentInitiatedOrder, setRecentInitiatedOrder] = useState<{
-    orderId: string;
+    subscriptionId: string;
+    pendingSubscriptionRecordId: string;
     planId: string;
     planName: string;
     amount: number;
+    durationInDays: number;
   } | null>(null);
   const [enterpriseConfig, setEnterpriseConfig] = useState<{
     platformType: 'RESTAURANT';
@@ -179,8 +203,9 @@ export function OwnerSubscriptionPage() {
       const res = await api.get('/owner/subscription');
       return res.data.data as {
         plans: Plan[];
+        razorpayKeyId?: string;
         activeSubscription: Subscription | null;
-        pendingSubscription?: (Subscription & { razorpayOrderId?: string | null }) | null;
+        pendingSubscription?: Subscription | null;
         subscriptions: Subscription[];
         restaurant: {
           id: string;
@@ -201,32 +226,62 @@ export function OwnerSubscriptionPage() {
     },
   });
 
+  const { data: ownerBillingProfile, isLoading: isLoadingBillingProfile } = useQuery({
+    queryKey: ['owner-billing-profile'],
+    queryFn: async () => {
+      const res = await api.get('/profile');
+      return res.data.data.user as { phone?: string | null };
+    },
+  });
+
+  useEffect(() => {
+    if (ownerBillingProfile) setBillingPhone(normalizeIndianMobile(ownerBillingProfile.phone));
+  }, [ownerBillingProfile?.phone]);
+
+  const savedBillingPhone = normalizeIndianMobile(ownerBillingProfile?.phone);
+  const normalizedBillingPhone = normalizeIndianMobile(billingPhone);
+  const isBillingPhoneValid = /^[6-9]\d{9}$/.test(normalizedBillingPhone);
+  const isBillingPhoneSaved = normalizedBillingPhone === savedBillingPhone;
+
+  const saveBillingPhoneMutation = useMutation({
+    mutationFn: async () => {
+      if (!/^[6-9]\d{9}$/.test(normalizedBillingPhone)) {
+        throw new Error('Enter a valid 10-digit Indian mobile number.');
+      }
+      const res = await api.put('/profile', { phone: normalizedBillingPhone });
+      return res.data.data.user as { phone?: string | null };
+    },
+    onSuccess: (user) => {
+      const savedPhone = normalizeIndianMobile(user.phone);
+      setBillingPhone(savedPhone);
+      qc.setQueryData(['owner-billing-profile'], user);
+      toast.success('Owner payment contact saved.');
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || err.message || 'Could not save the owner contact number.');
+    },
+  });
+
   const verifyPaymentMutation = useMutation({
     mutationFn: async ({
       planId,
-      durationInDays,
-      customMonthlyPrice,
       customQuotas,
-      platformType,
+      razorpaySubscriptionId,
       razorpayOrderId,
       razorpayPaymentId,
       razorpaySignature,
     }: {
       planId?: string;
-      durationInDays?: number;
-      customMonthlyPrice?: number;
       customQuotas?: any;
-      platformType?: string;
+      razorpaySubscriptionId?: string;
       razorpayOrderId?: string;
       razorpayPaymentId?: string;
       razorpaySignature?: string;
     }) => {
       const res = await api.post('/owner/subscription/verify-payment', {
         planId,
-        durationInDays,
-        customMonthlyPrice,
         customQuotas,
-        platformType,
+        razorpaySubscriptionId,
         razorpayOrderId,
         razorpayPaymentId,
         razorpaySignature,
@@ -238,6 +293,7 @@ export function OwnerSubscriptionPage() {
         description: 'Your restaurant has been automatically reactivated and is ready for orders.',
         duration: 5000,
       });
+      setPaymentFailureMessage(null);
       setRecentInitiatedOrder(null);
       setSubscribingPlanId(null);
       qc.invalidateQueries({ queryKey: ['owner-subscription'] });
@@ -261,15 +317,26 @@ export function OwnerSubscriptionPage() {
     if (typeof window === 'undefined') return;
     const searchParams = new URLSearchParams(window.location.search);
     const razorpayPaymentId = searchParams.get('razorpay_payment_id');
+    const razorpaySubscriptionId = searchParams.get('razorpay_subscription_id') || searchParams.get('subscription_id');
     const razorpayOrderId = searchParams.get('razorpay_order_id') || searchParams.get('order_id');
     const razorpaySignature = searchParams.get('razorpay_signature');
     const planId = searchParams.get('plan_id');
+    const paymentError = searchParams.get('error[description]') ||
+      searchParams.get('error[reason]') ||
+      searchParams.get('error[code]');
 
-    if (razorpayPaymentId || razorpayOrderId) {
-      toast.loading('Verifying payment from Razorpay...', { id: 'verify-redirect' });
+    if (paymentError) {
+      toast.error(`Payment failed: ${paymentError}`);
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+
+    if (razorpayPaymentId || razorpaySubscriptionId || razorpayOrderId) {
+      toast.loading('Verifying Razorpay subscription...', { id: 'verify-redirect' });
       verifyPaymentMutation.mutate(
         {
           planId: planId || undefined,
+          razorpaySubscriptionId: razorpaySubscriptionId || undefined,
           razorpayOrderId: razorpayOrderId || undefined,
           razorpayPaymentId: razorpayPaymentId || undefined,
           razorpaySignature: razorpaySignature || undefined,
@@ -288,22 +355,13 @@ export function OwnerSubscriptionPage() {
     mutationFn: async ({
       planId,
       durationInDays,
-      customMonthlyPrice,
-      customQuotas,
-      platformType,
     }: {
       planId: string;
       durationInDays: number;
-      customMonthlyPrice?: number;
-      customQuotas?: any;
-      platformType?: string;
     }) => {
       const res = await api.post('/owner/subscription/buy', {
         planId,
         durationInDays,
-        customMonthlyPrice,
-        customQuotas,
-        platformType,
       });
       return res.data;
     },
@@ -328,6 +386,21 @@ export function OwnerSubscriptionPage() {
     },
   });
 
+  const cancelSubscriptionMutation = useMutation({
+    mutationFn: async (subscriptionId: string) => {
+      const res = await api.post(`/saas/subscriptions/${subscriptionId}/cancel`);
+      return res.data;
+    },
+    onSuccess: (res) => {
+      toast.success(res.message || 'Automatic renewal cancelled.');
+      qc.invalidateQueries({ queryKey: ['owner-subscription'] });
+      refetch();
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.message || 'Could not cancel automatic renewal.');
+    },
+  });
+
   const activeSub = data?.activeSubscription;
   const restaurant = data?.restaurant;
   const isSuspended = restaurant?.isSuspended;
@@ -338,28 +411,14 @@ export function OwnerSubscriptionPage() {
     : 0;
 
   const getPlanPriceForDuration = (basePrice: number, duration: number) => {
-    if (basePrice <= 0) return 0;
-    if (duration === 30) return basePrice;
-    if (duration === 90) return basePrice * 3;
-    if (duration === 180) return basePrice * 6;
-    if (duration === 365) return basePrice * 12;
-    const months = Math.max(1, Math.round(duration / 30));
-    return basePrice * months;
+    const months = duration === 365 ? 12 : duration / 30;
+    return Math.round(basePrice * months);
   };
 
   const getDurationLabel = (duration: number) => {
-    if (duration === 30) return '1 Mo';
-    if (duration === 90) return '3 Mo';
-    if (duration === 180) return '6 Mo';
-    if (duration === 365) return '1 Yr';
-    return `${duration}d`;
-  };
-
-  const getDurationFullText = (duration: number) => {
-    if (duration === 30) return '1 Month (30 days)';
-    if (duration === 90) return '3 Months (90 days)';
-    if (duration === 180) return '6 Months (180 days)';
-    if (duration === 365) return '1 Year (365 days)';
+    if (duration === 30) return '1 month';
+    if (duration === 180) return '6 months';
+    if (duration === 365) return '1 year';
     return `${duration} days`;
   };
 
@@ -375,24 +434,38 @@ export function OwnerSubscriptionPage() {
     });
   };
 
-  const handleBuy = async (plan: Plan) => {
-    const duration = selectedDuration[plan.id] || 30;
+  const ensureSavedBillingPhone = () => {
+    if (isLoadingBillingProfile) {
+      toast.error('Wait for your billing contact to load, then try again.');
+      return false;
+    }
+    if (!isBillingPhoneValid) {
+      toast.error('Enter a valid 10-digit owner mobile number first.');
+      return false;
+    }
+    if (!isBillingPhoneSaved) {
+      toast.error('Save the owner mobile number before starting checkout.');
+      return false;
+    }
+    return true;
+  };
+
+  const handleBuy = async (plan: Plan, durationInDays = 30) => {
+    setPaymentFailureMessage(null);
     const isEnterprise = plan.name.toLowerCase().includes('enterprise');
     const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
     const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-    const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
-    const durationDesc = getDurationFullText(duration);
+    const cyclePrice = getPlanPriceForDuration(effectiveMonthlyPrice, durationInDays);
+    if (cyclePrice > 0 && !ensureSavedBillingPhone()) return;
 
     setSubscribingPlanId(plan.id);
 
     try {
-      // 1. Create order on server
+      // 1. Create the subscription on the server
       const orderRes = await api.post('/owner/subscription/create-order', {
         planId: plan.id,
-        durationInDays: duration,
-        customMonthlyPrice: enterprisePricing ? enterprisePricing.monthlyTotal : undefined,
+        durationInDays,
         customQuotas: isEnterprise ? enterpriseConfig : undefined,
-        platformType: isEnterprise ? enterpriseConfig.platformType : undefined,
       });
 
       const orderData = orderRes.data.data;
@@ -401,46 +474,50 @@ export function OwnerSubscriptionPage() {
       if (orderData.isFree) {
         buySubscriptionMutation.mutate({
           planId: plan.id,
-          durationInDays: duration,
-          customMonthlyPrice: enterprisePricing ? enterprisePricing.monthlyTotal : undefined,
-          customQuotas: isEnterprise ? enterpriseConfig : undefined,
-          platformType: isEnterprise ? enterpriseConfig.platformType : undefined,
+          durationInDays: 30,
         });
         return;
       }
 
-      // 2. Load Razorpay SDK
+      setRecentInitiatedOrder({
+        subscriptionId: orderData.subscriptionId,
+        pendingSubscriptionRecordId: orderData.pendingSubscriptionId,
+        planId: plan.id,
+        planName: plan.name,
+        amount: cyclePrice,
+        durationInDays,
+      });
+
+      if (!orderData.keyId) {
+        toast.error('Razorpay is not configured. Please contact support; your plan has not been activated.');
+        setSubscribingPlanId(null);
+        return;
+      }
+
+      // 2. Load Razorpay Standard Checkout so the owner's contact details can be prefilled.
       const isLoaded = await loadRazorpayScript();
       if (!isLoaded || !(window as any).Razorpay) {
-        toast.info('Razorpay modal unavailable, proceeding with direct activation.');
-        buySubscriptionMutation.mutate({
-          planId: plan.id,
-          durationInDays: duration,
-          customMonthlyPrice: enterprisePricing ? enterprisePricing.monthlyTotal : undefined,
-          customQuotas: isEnterprise ? enterpriseConfig : undefined,
-          platformType: isEnterprise ? enterpriseConfig.platformType : undefined,
-        });
+        toast.error('Razorpay checkout could not be loaded. Please try again; your plan has not been activated.');
+        setSubscribingPlanId(null);
         return;
       }
 
       // 3. Launch Razorpay Checkout Modal
       const callbackUrl = typeof window !== 'undefined'
-        ? `${window.location.origin}/owner/subscription?callback=true&plan_id=${plan.id}&order_id=${orderData.orderId}`
+        ? `${window.location.origin}/owner/subscription?callback=true&plan_id=${plan.id}&subscription_id=${orderData.subscriptionId}`
         : undefined;
 
       const options = {
-        key: orderData.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || 'rzp_live_TAVv5bDEV3HwgB',
-        amount: orderData.amountInPaise,
-        currency: orderData.currency || 'INR',
-        name: 'EZ- Restaurant',
-        description: `${plan.name} Tier Subscription (${duration} days)`,
-        order_id: orderData.orderId,
+        key: orderData.keyId,
+        subscription_id: orderData.subscriptionId,
+        name: orderData.restaurant?.name || 'EZ-Restaurant',
+        description: `${plan.name} — ${getDurationLabel(durationInDays)} auto-renewal`,
         callback_url: callbackUrl,
         redirect: false,
         prefill: {
           name: orderData.user?.name || orderData.restaurant?.name,
           email: orderData.user?.email || '',
-          contact: orderData.user?.phone || '',
+          contact: normalizedBillingPhone,
         },
         theme: {
           color: '#f97316',
@@ -448,11 +525,7 @@ export function OwnerSubscriptionPage() {
         handler: async (response: any) => {
           verifyPaymentMutation.mutate({
             planId: plan.id,
-            durationInDays: duration,
-            customMonthlyPrice: enterprisePricing ? enterprisePricing.monthlyTotal : undefined,
-            customQuotas: isEnterprise ? enterpriseConfig : undefined,
-            platformType: isEnterprise ? enterpriseConfig.platformType : undefined,
-            razorpayOrderId: response.razorpay_order_id || orderData.orderId,
+            razorpaySubscriptionId: response.razorpay_subscription_id || orderData.subscriptionId,
             razorpayPaymentId: response.razorpay_payment_id,
             razorpaySignature: response.razorpay_signature,
           });
@@ -461,13 +534,15 @@ export function OwnerSubscriptionPage() {
           ondismiss: () => {
             setSubscribingPlanId(null);
             setRecentInitiatedOrder({
-              orderId: orderData.orderId,
+              subscriptionId: orderData.subscriptionId,
+              pendingSubscriptionRecordId: orderData.pendingSubscriptionId,
               planId: plan.id,
               planName: plan.name,
-              amount: totalPrice,
+              amount: cyclePrice,
+              durationInDays,
             });
-            toast.info('Payment window closed.', {
-              description: 'If you paid via UPI QR on your phone, click "Verify & Activate Now" below.',
+            toast.info('Payment was not completed.', {
+              description: 'Your plan remains pending. You can retry the payment from this page.',
               duration: 8000,
             });
           },
@@ -476,8 +551,11 @@ export function OwnerSubscriptionPage() {
 
       const rzp = new (window as any).Razorpay(options);
       rzp.on('payment.failed', (resp: any) => {
-        toast.error(`Payment failed: ${resp.error?.description || 'Transaction declined'}`);
+        const message = resp.error?.description || 'Transaction declined';
+        setPaymentFailureMessage(message);
+        toast.error(`Payment failed: ${message}`);
         setSubscribingPlanId(null);
+        refetch();
       });
       rzp.open();
     } catch (err: any) {
@@ -485,6 +563,87 @@ export function OwnerSubscriptionPage() {
       setSubscribingPlanId(null);
     }
   };
+
+  const handlePayNow = async (
+    subscription: Subscription | null | undefined,
+    recent?: typeof recentInitiatedOrder
+  ) => {
+    setPaymentFailureMessage(null);
+    const subscriptionId = recent?.subscriptionId || subscription?.razorpaySubscriptionId;
+    const pendingSubscriptionRecordId = recent?.pendingSubscriptionRecordId || subscription?.id;
+    const planId = recent?.planId || subscription?.planId;
+
+    if (!subscriptionId && subscription?.razorpayOrderId) {
+      verifyPaymentMutation.mutate({
+        planId,
+        razorpayOrderId: subscription.razorpayOrderId,
+      });
+      return;
+    }
+    if (!subscriptionId || !pendingSubscriptionRecordId) {
+      toast.error('Pending subscription details were not found. Refresh and try again.');
+      return;
+    }
+    if (!ensureSavedBillingPhone()) return;
+    if (!window.confirm(
+      'To apply your updated owner phone number, the existing unpaid Razorpay checkout will be canceled and replaced with a fresh checkout. Payment history will be kept. Continue?'
+    )) return;
+
+    try {
+      setIsOpeningCheckout(true);
+      const response = await api.post(`/owner/subscription/${pendingSubscriptionRecordId}/refresh-checkout`);
+      const paymentDetails = response.data.data;
+      if (paymentDetails.authorized) {
+        verifyPaymentMutation.mutate({ planId, razorpaySubscriptionId: paymentDetails.subscriptionId || subscriptionId });
+        return;
+      }
+      if (!paymentDetails.keyId || !paymentDetails.subscriptionId) {
+        throw new Error('Razorpay checkout details were incomplete. Please refresh and try again.');
+      }
+      const isLoaded = await loadRazorpayScript();
+      if (!isLoaded || !(window as any).Razorpay) {
+        throw new Error('Razorpay checkout could not be loaded. Please try again.');
+      }
+
+      const durationInDays = recent?.durationInDays ||
+        (subscription?.billingCycle === 'YEARLY' ? 365 : subscription?.billingCycle === 'HALF_YEARLY' ? 180 : 30);
+      const checkout = new (window as any).Razorpay({
+        key: paymentDetails.keyId,
+        subscription_id: paymentDetails.subscriptionId,
+        name: data?.restaurant?.name || 'EZ-Restaurant',
+        description: `${recent?.planName || subscription?.plan.name || 'Restaurant'} — ${getDurationLabel(durationInDays)} auto-renewal`,
+        prefill: {
+          ...paymentDetails.customer,
+          contact: normalizedBillingPhone,
+        },
+        theme: { color: '#f97316' },
+        handler: (response: any) => {
+          verifyPaymentMutation.mutate({
+            planId,
+            razorpaySubscriptionId: response.razorpay_subscription_id || paymentDetails.subscriptionId,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+          });
+        },
+        modal: {
+          ondismiss: () => toast.info('Payment was not completed. Your plan remains pending; you can retry it.'),
+        },
+      });
+      checkout.on('payment.failed', (resp: any) => {
+        const message = resp.error?.description || 'Transaction declined';
+        setPaymentFailureMessage(message);
+        toast.error(`Payment failed: ${message}`);
+        refetch();
+      });
+      checkout.open();
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || err.message || 'Could not open Razorpay. Please try again.');
+    } finally {
+      setIsOpeningCheckout(false);
+    }
+  };
+
+  const paymentFailed = data?.pendingSubscription?.paymentStatus === 'FAILED' || Boolean(paymentFailureMessage);
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
@@ -550,44 +709,47 @@ export function OwnerSubscriptionPage() {
             >
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-amber-500/20 text-amber-500 flex items-center justify-center font-bold shrink-0">
-                  <Clock className="w-5 h-5 animate-pulse" />
+                  {paymentFailed ? <AlertTriangle className="w-5 h-5" /> : <Clock className="w-5 h-5 animate-pulse" />}
                 </div>
                 <div>
                   <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
-                    Pending Subscription Payment
+                    {paymentFailed
+                      ? 'Payment Failed'
+                      : recentInitiatedOrder
+                        ? 'Payment Not Completed'
+                        : 'Pending Subscription Payment'}
                     <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-600 border border-amber-500/30">
-                      Awaiting Confirmation
+                      {paymentFailed
+                        ? 'Retry Required'
+                        : recentInitiatedOrder
+                          ? 'Retry Available'
+                          : 'Awaiting Confirmation'}
                     </span>
                   </h4>
                   <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                    {recentInitiatedOrder
-                      ? `Initiated payment of ₹${recentInitiatedOrder.amount.toLocaleString('en-IN')} for ${recentInitiatedOrder.planName}. If you scanned the QR code and paid on your phone, click verify to activate immediately.`
-                      : `A payment for ${data?.pendingSubscription?.plan?.name || 'your plan'} (₹${(data?.pendingSubscription?.amount || 0).toLocaleString('en-IN')}) was detected. Click below to verify and complete activation.`}
+                    {paymentFailed
+                      ? `The last payment attempt failed${data?.pendingSubscription?.plan?.name ? ` for ${data.pendingSubscription.plan.name}` : ''}${paymentFailureMessage ? `: ${paymentFailureMessage}` : '.'} Retry it securely with Razorpay.`
+                      : recentInitiatedOrder
+                      ? `Checkout for ${recentInitiatedOrder.planName} was closed before completion. Your plan remains pending; retry ₹${recentInitiatedOrder.amount.toLocaleString('en-IN')} every ${getDurationLabel(recentInitiatedOrder.durationInDays)} when ready.`
+                      : `Razorpay subscription for ${data?.pendingSubscription?.plan?.name || 'your plan'} is awaiting authorization.`}
                   </p>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  onClick={() => {
-                    const ordId = recentInitiatedOrder?.orderId || (data?.pendingSubscription as any)?.razorpayOrderId;
-                    const pId = recentInitiatedOrder?.planId || data?.pendingSubscription?.planId;
-                    verifyPaymentMutation.mutate({
-                      planId: pId,
-                      razorpayOrderId: ordId || undefined,
-                    });
-                  }}
-                  disabled={verifyPaymentMutation.isPending}
+                  onClick={() => handlePayNow(data?.pendingSubscription, recentInitiatedOrder)}
+                  disabled={isOpeningCheckout || verifyPaymentMutation.isPending}
                   className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold text-xs flex items-center gap-1.5 transition-all shadow-md active:scale-95 disabled:opacity-50"
                 >
-                  {verifyPaymentMutation.isPending ? (
+                  {isOpeningCheckout || verifyPaymentMutation.isPending ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Verifying...
+                      Opening Razorpay...
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      Verify & Activate Now
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Pay Now
                     </>
                   )}
                 </button>
@@ -616,8 +778,11 @@ export function OwnerSubscriptionPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Current Tier</span>
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-green-500/10 text-green-600 border border-green-500/20">
-                        🟢 Active
+                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full border ${activeSub.status === 'CANCELLED'
+                        ? 'bg-amber-500/10 text-amber-600 border-amber-500/20'
+                        : 'bg-green-500/10 text-green-600 border-green-500/20'
+                        }`}>
+                        {activeSub.status === 'CANCELLED' ? 'Cancels at period end' : '🟢 Active'}
                       </span>
                     </div>
                     <h2 className="text-xl sm:text-2xl font-black font-display text-foreground mt-0.5">
@@ -659,6 +824,27 @@ export function OwnerSubscriptionPage() {
                   </div>
                 </div>
               </div>
+              {activeSub.razorpaySubscriptionId && activeSub.status !== 'CANCELLED' && (
+                <div className="mt-4 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('Cancel automatic renewal? Your plan stays active until the current billing period ends.')) {
+                        cancelSubscriptionMutation.mutate(activeSub.id);
+                      }
+                    }}
+                    disabled={cancelSubscriptionMutation.isPending}
+                    className="px-3 py-2 rounded-xl border border-border text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50"
+                  >
+                    {cancelSubscriptionMutation.isPending ? 'Cancelling...' : 'Cancel automatic renewal'}
+                  </button>
+                </div>
+              )}
+              {activeSub.razorpaySubscriptionId && activeSub.status === 'CANCELLED' && (
+                <p className="mt-3 text-right text-xs font-medium text-amber-600">
+                  Automatic renewal is cancelled. Your access remains active until the current billing period ends.
+                </p>
+              )}
             </div>
           ) : !isSuspended && (
             <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-700 dark:text-amber-400 flex items-center justify-between gap-3 text-xs sm:text-sm">
@@ -673,6 +859,42 @@ export function OwnerSubscriptionPage() {
               )}
             </div>
           )}
+
+          <div className="p-4 sm:p-5 rounded-2xl bg-card border border-border shadow-sm flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-foreground">Owner payment contact</h3>
+              <p className="max-w-xl text-xs text-muted-foreground">
+                Enter the restaurant owner’s mobile number. This saved owner-profile number is used to prefill Razorpay; no platform or restaurant fallback number is sent.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+              <label className="space-y-1">
+                <span className="block text-[11px] font-semibold text-muted-foreground">Owner mobile number</span>
+                <span className="flex items-center rounded-xl border border-border bg-muted/30 focus-within:ring-2 focus-within:ring-primary/30">
+                  <span className="px-3 text-sm text-muted-foreground">+91</span>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    autoComplete="tel-national"
+                    maxLength={10}
+                    value={billingPhone}
+                    onChange={(event) => setBillingPhone(event.target.value.replace(/\D/g, '').slice(0, 10))}
+                    placeholder="10-digit mobile"
+                    className="w-full sm:w-44 rounded-r-xl bg-transparent py-2.5 pr-3 text-sm text-foreground outline-none"
+                  />
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => saveBillingPhoneMutation.mutate()}
+                disabled={!isBillingPhoneValid || saveBillingPhoneMutation.isPending || isBillingPhoneSaved}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {saveBillingPhoneMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                {isBillingPhoneSaved && isBillingPhoneValid ? 'Saved' : 'Save number'}
+              </button>
+            </div>
+          </div>
 
           {/* Pending Free Trial Request Alert Banner */}
           {data?.trialStatus?.hasPendingTrial && (
@@ -757,7 +979,7 @@ export function OwnerSubscriptionPage() {
 
                     // Normalize features list using formatPlanFeatures
                     const features = formatPlanFeatures(plan.features, plan.platformType, plan.name);
-                    const duration = selectedDuration[plan.id] || 30;
+                    const duration = isFree ? 30 : selectedDuration[plan.id] || 30;
 
                     return (
                       <motion.div
@@ -816,16 +1038,15 @@ export function OwnerSubscriptionPage() {
                           {(() => {
                             const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
                             const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-                            const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
-                            const monthsCount = duration === 365 ? 12 : Math.max(1, Math.round(duration / 30));
+                            const cyclePrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
                             return (
                               <div className="my-5 pb-5 border-b border-border">
                                 <div className="flex items-baseline gap-1.5 flex-wrap">
                                   <span className="text-3xl sm:text-4xl font-black font-display text-foreground transition-all">
-                                    ₹{totalPrice.toLocaleString('en-IN')}
+                                    ₹{cyclePrice.toLocaleString('en-IN')}
                                   </span>
                                   <span className="text-xs text-muted-foreground font-semibold">
-                                    / {getDurationLabel(duration)} ({duration} days)
+                                    / {getDurationLabel(duration)}
                                   </span>
                                 </div>
                                 {isEnterprise && (
@@ -838,23 +1059,19 @@ export function OwnerSubscriptionPage() {
                                     </span>
                                   </div>
                                 )}
-                                {monthsCount > 1 && effectiveMonthlyPrice > 0 && (
-                                  <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-muted-foreground">
-                                    <span>Monthly: <strong className="text-foreground font-bold">₹{effectiveMonthlyPrice.toLocaleString('en-IN')}/mo</strong></span>
-                                    <span>•</span>
-                                    <span className="font-semibold text-foreground">
-                                      {monthsCount} Months Total: ₹{(effectiveMonthlyPrice * monthsCount).toLocaleString('en-IN')}
-                                    </span>
-                                  </div>
+                                {!isFree && (
+                                  <p className="mt-1.5 text-[11px] text-muted-foreground">
+                                    Auto-renews every {getDurationLabel(duration)} until cancelled.
+                                  </p>
                                 )}
                               </div>
                             );
                           })()}
 
-                          {/* Duration Selector */}
+                          {/* Billing period */}
                           <div className="mb-5">
                             <label className="text-[11px] font-bold text-muted-foreground block mb-2 uppercase tracking-wider">
-                              {isFree ? 'Trial Period' : 'Choose Duration'}
+                              {isFree ? 'Trial Period' : 'Billing Period'}
                             </label>
                             {isFree ? (
                               <div className="py-2.5 px-3 rounded-xl bg-purple-500/10 border border-purple-500/25 flex items-center justify-between text-xs font-bold text-purple-600 dark:text-purple-400">
@@ -864,30 +1081,24 @@ export function OwnerSubscriptionPage() {
                                 </span>
                               </div>
                             ) : (
-                              <div className="grid grid-cols-4 gap-1.5">
-                                {(() => {
-                                  const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
-                                  const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-                                  return [
-                                    { d: 30, label: '1 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 30) },
-                                    { d: 90, label: '3 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 90) },
-                                    { d: 180, label: '6 Mo', price: getPlanPriceForDuration(effectiveMonthlyPrice, 180) },
-                                    { d: 365, label: '1 Yr', price: getPlanPriceForDuration(effectiveMonthlyPrice, 365) },
-                                  ].map(({ d, label, price }) => (
-                                    <button
-                                      key={d}
-                                      type="button"
-                                      onClick={() => setSelectedDuration({ ...selectedDuration, [plan.id]: d })}
-                                      className={`py-2 px-1 rounded-xl text-xs font-bold transition-all border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${duration === d
-                                          ? 'bg-primary text-primary-foreground border-primary shadow-sm'
-                                          : 'bg-muted/40 border-border text-muted-foreground hover:bg-muted'
-                                        }`}
-                                    >
-                                      <span>{label}</span>
-                                      <span className="text-[10px] opacity-85 font-normal">₹{price.toLocaleString('en-IN')}</span>
-                                    </button>
-                                  ));
-                                })()}
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {[
+                                  { days: 30, label: '1 Month' },
+                                  { days: 180, label: '6 Months' },
+                                  { days: 365, label: '1 Year' },
+                                ].map(({ days, label }) => (
+                                  <button
+                                    key={days}
+                                    type="button"
+                                    onClick={() => setSelectedDuration({ ...selectedDuration, [plan.id]: days })}
+                                    className={`py-2.5 px-1 rounded-xl text-[11px] font-bold transition-all border ${duration === days
+                                      ? 'bg-primary text-primary-foreground border-primary shadow-sm'
+                                      : 'bg-muted/40 border-border text-muted-foreground hover:bg-muted'
+                                      }`}
+                                  >
+                                    {label}
+                                  </button>
+                                ))}
                               </div>
                             )}
                           </div>
@@ -939,8 +1150,18 @@ export function OwnerSubscriptionPage() {
                           {(() => {
                             const enterprisePricing = isEnterprise ? calculateEnterprisePricing(enterpriseConfig) : null;
                             const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
-                            const totalPrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
+                            const cyclePrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
                             const isActiveThisTrial = isFree && isCurrentPlan;
+                            const pendingSubscription = data?.pendingSubscription;
+                            const hasActiveRecurring = Boolean(
+                              activeSub?.razorpaySubscriptionId && new Date(activeSub.expiresAt) > new Date()
+                            );
+                            const hasPendingSubscription = Boolean(
+                              pendingSubscription?.razorpaySubscriptionId || recentInitiatedOrder?.subscriptionId
+                            );
+                            const pendingPlanId = recentInitiatedOrder?.planId || pendingSubscription?.planId;
+                            const isPayNowPlan = hasPendingSubscription && pendingPlanId === plan.id;
+                            const isBillingBlocked = hasActiveRecurring || (hasPendingSubscription && !isPayNowPlan);
 
                             if (isFree) {
                               if (isActiveThisTrial) {
@@ -957,7 +1178,7 @@ export function OwnerSubscriptionPage() {
 
                               return (
                                 <button
-                                  onClick={() => handleBuy(plan)}
+                                  onClick={() => handleBuy(plan, duration)}
                                   disabled={buySubscriptionMutation.isPending || !!data?.trialStatus?.hasActiveTrial}
                                   className="w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:opacity-95 text-white shadow-md shadow-purple-600/20 cursor-pointer transition-all active:scale-98"
                                 >
@@ -978,8 +1199,10 @@ export function OwnerSubscriptionPage() {
 
                             return (
                               <button
-                                onClick={() => handleBuy(plan)}
-                                disabled={buySubscriptionMutation.isPending || verifyPaymentMutation.isPending}
+                                onClick={() => isPayNowPlan
+                                  ? handlePayNow(pendingSubscription, recentInitiatedOrder)
+                                  : handleBuy(plan, duration)}
+                                disabled={buySubscriptionMutation.isPending || verifyPaymentMutation.isPending || isBillingBlocked || (isPayNowPlan && isOpeningCheckout)}
                                 className={`w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 ${isCurrentPlan
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                     : isEnterprise
@@ -989,7 +1212,20 @@ export function OwnerSubscriptionPage() {
                                         : 'bg-foreground text-background hover:opacity-90'
                                   }`}
                               >
-                                {subscribingPlanId === plan.id ? (
+                                {isBillingBlocked ? (
+                                  <span>
+                                    {hasActiveRecurring
+                                      ? activeSub?.status === 'CANCELLED'
+                                        ? 'Automatic renewal cancelled'
+                                        : 'Auto-renewing subscription already active'
+                                      : 'Pay pending plan above'}
+                                  </span>
+                                ) : isPayNowPlan ? (
+                                  <>
+                                    <CreditCard className="w-4 h-4" />
+                                    <span>Pay Now</span>
+                                  </>
+                                ) : subscribingPlanId === plan.id ? (
                                   <>
                                     <Loader2 className="w-4 h-4 animate-spin" />
                                     <span>Opening Checkout...</span>
@@ -997,12 +1233,12 @@ export function OwnerSubscriptionPage() {
                                 ) : isCurrentPlan ? (
                                   <>
                                     <RefreshCw className="w-4 h-4" />
-                                    <span>Renew / Extend ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
+                                    <span>Renew every {getDurationLabel(duration)} · ₹{cyclePrice.toLocaleString('en-IN')}</span>
                                   </>
                                 ) : (
                                   <>
                                     <Zap className="w-4 h-4" />
-                                    <span>Subscribe ({getDurationLabel(duration)} · ₹{totalPrice.toLocaleString('en-IN')})</span>
+                                    <span>Subscribe · ₹{cyclePrice.toLocaleString('en-IN')} / {getDurationLabel(duration)}</span>
                                   </>
                                 )}
                               </button>
@@ -1017,7 +1253,7 @@ export function OwnerSubscriptionPage() {
           </div>
 
           {/* Past Subscription History Table */}
-          {data?.subscriptions && data.subscriptions.length > 0 && (
+          {data?.subscriptions && (
             <div className="p-5 sm:p-6 rounded-3xl bg-card border border-border shadow-sm space-y-4">
               <h3 className="font-display font-bold text-base flex items-center gap-2">
                 <Calendar className="w-4 h-4 text-primary" /> Subscription & Renewal History
@@ -1030,30 +1266,106 @@ export function OwnerSubscriptionPage() {
                       <th className="pb-3 font-semibold">Amount</th>
                       <th className="pb-3 font-semibold">Start Date</th>
                       <th className="pb-3 font-semibold">Expiration Date</th>
+                      <th className="pb-3 font-semibold">Payment Activity</th>
                       <th className="pb-3 font-semibold text-right">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
+                    {data.subscriptions.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-muted-foreground">
+                          No subscription or payment history recorded yet.
+                        </td>
+                      </tr>
+                    )}
                     {data.subscriptions.map((sub) => {
-                      const days = Math.max(1, Math.round((new Date(sub.expiresAt).getTime() - new Date(sub.startsAt).getTime()) / (1000 * 60 * 60 * 24)));
-                      const months = days >= 360 ? 12 : Math.max(1, Math.round(days / 30));
-                      const totalPaid = sub.plan.price * months;
+                      const cycleLabel = sub.billingCycle === 'YEARLY'
+                        ? 'Yearly'
+                        : sub.billingCycle === 'HALF_YEARLY'
+                          ? 'Every 6 months'
+                          : 'Monthly';
+                      const isExpired = sub.status === 'EXPIRED' ||
+                        (!sub.isActive && new Date(sub.expiresAt).getTime() <= Date.now());
+                      const statusLabel = sub.paymentStatus === 'FAILED'
+                        ? 'Payment Failed'
+                        : sub.status === 'HALTED'
+                          ? 'Payment Halted'
+                          : sub.paymentStatus === 'PENDING'
+                            ? 'Payment Pending'
+                            : sub.paymentStatus === 'TRIAL_PENDING'
+                              ? 'Awaiting Approval'
+                              : sub.status === 'CANCELLED'
+                                ? 'Cancelled'
+                                : isExpired
+                                  ? 'Expired'
+                                  : sub.isActive
+                                    ? 'Active'
+                                    : 'Inactive';
+                      const statusClass = sub.paymentStatus === 'FAILED' || sub.status === 'HALTED'
+                        ? 'bg-red-500/10 text-red-600 border border-red-500/20'
+                        : sub.paymentStatus === 'PENDING' || sub.paymentStatus === 'TRIAL_PENDING'
+                          ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                          : sub.isActive && !isExpired
+                            ? 'bg-green-500/10 text-green-600 border border-green-500/20'
+                            : 'bg-muted text-muted-foreground border border-border';
                       return (
                         <tr key={sub.id} className="hover:bg-muted/20">
                           <td className="py-3 font-bold text-foreground">
                             {sub.plan.name}
-                            <span className="text-[10px] text-muted-foreground font-normal ml-1.5">({days}d)</span>
+                            <span className="text-[10px] text-muted-foreground font-normal ml-1.5">({cycleLabel})</span>
                           </td>
                           <td className="py-3 font-semibold text-foreground">
-                            ₹{totalPaid.toLocaleString('en-IN')}
-                            {months > 1 && <span className="text-[10px] text-muted-foreground ml-1">(@ ₹{sub.plan.price}/mo)</span>}
+                            ₹{(sub.amount ?? 0).toLocaleString('en-IN')}
                           </td>
                           <td className="py-3 text-muted-foreground">{new Date(sub.startsAt).toLocaleDateString()}</td>
                           <td className="py-3 text-muted-foreground">{new Date(sub.expiresAt).toLocaleDateString()}</td>
+                          <td className="py-3">
+                            {sub.transactions?.length ? (
+                              <div className="max-h-24 min-w-[180px] space-y-1 overflow-y-auto">
+                                {sub.transactions.map((transaction) => (
+                                  <div key={transaction.id} className="rounded-lg border border-border/70 px-2 py-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className={`text-[10px] font-bold ${
+                                        transaction.status === 'SUCCESS'
+                                          ? 'text-green-600'
+                                          : transaction.status === 'FAILED'
+                                            ? 'text-red-600'
+                                            : 'text-amber-600'
+                                      }`}>
+                                        {transaction.status}
+                                      </span>
+                                      <span className="font-semibold text-foreground">
+                                        {transaction.currency === 'INR' ? '₹' : `${transaction.currency} `}
+                                        {transaction.amount.toLocaleString('en-IN')}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-muted-foreground">
+                                      {new Date(transaction.paidAt || transaction.createdAt).toLocaleString()}
+                                    </div>
+                                    {transaction.razorpayPaymentId && (
+                                      <div className="max-w-[200px] truncate font-mono text-[10px] text-muted-foreground" title={transaction.razorpayPaymentId}>
+                                        {transaction.razorpayPaymentId}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-muted-foreground">
+                                <span className="font-semibold text-foreground">{sub.paymentStatus || 'UNKNOWN'}</span>
+                                {' · '}₹{(sub.amount ?? 0).toLocaleString('en-IN')}
+                                {sub.razorpayPaymentId && (
+                                  <div className="max-w-[200px] truncate font-mono" title={sub.razorpayPaymentId}>
+                                    {sub.razorpayPaymentId}
+                                  </div>
+                                )}
+                                {sub.paymentStatus === 'PENDING' && <div>No payment attempt recorded yet</div>}
+                              </div>
+                            )}
+                          </td>
                           <td className="py-3 text-right">
-                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sub.isActive ? 'bg-green-500/10 text-green-600 border border-green-500/20' : 'bg-muted text-muted-foreground'
-                              }`}>
-                              {sub.isActive ? 'Active' : 'Expired'}
+                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${statusClass}`}>
+                              {statusLabel}
                             </span>
                           </td>
                         </tr>
@@ -1071,8 +1383,8 @@ export function OwnerSubscriptionPage() {
       <AnimatePresence>
         {showEnterpriseModal && (() => {
           const enterprisePricing = calculateEnterprisePricing(enterpriseConfig);
-          const activeDuration = selectedDuration[showEnterpriseModal.id] || 30;
-          const durationPrice = getPlanPriceForDuration(enterprisePricing.monthlyTotal, activeDuration);
+          const duration = selectedDuration[showEnterpriseModal.id] || 30;
+          const cyclePrice = getPlanPriceForDuration(enterprisePricing.monthlyTotal, duration);
 
           return (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-xs overflow-y-auto">
@@ -1256,7 +1568,7 @@ export function OwnerSubscriptionPage() {
                         Monthly Rate: ₹{enterprisePricing.monthlyTotal.toLocaleString('en-IN')}/month
                       </div>
                       <div className="text-[10px] text-muted-foreground">
-                        Selected Duration: {getDurationLabel(activeDuration)} (Total: ₹{durationPrice.toLocaleString('en-IN')})
+                        Renews every {getDurationLabel(duration)} until cancelled.
                       </div>
                     </div>
                     <div className="text-right">
@@ -1286,14 +1598,14 @@ export function OwnerSubscriptionPage() {
                         `Enterprise configuration applied: ₹${enterprisePricing.monthlyTotal.toLocaleString('en-IN')}/mo for Restaurant`
                       );
                       if (planToBuy) {
-                        handleBuy(planToBuy);
+                        handleBuy(planToBuy, selectedDuration[planToBuy.id] || 30);
                       }
                     }}
                     disabled={buySubscriptionMutation.isPending}
                     className="flex-2 py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Zap className="w-4 h-4" />
-                    <span>Apply & Subscribe (₹{durationPrice.toLocaleString('en-IN')})</span>
+                    <span>Apply & Subscribe (₹{cyclePrice.toLocaleString('en-IN')} / {getDurationLabel(duration)})</span>
                   </button>
                 </div>
               </motion.div>

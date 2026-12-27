@@ -1045,7 +1045,7 @@ model RestaurantSubscription {
   razorpaySignature       String?
   razorpaySubscriptionId  String?
   razorpayPlanId          String?
-  billingCycle            String?  @default("MONTHLY") // MONTHLY, YEARLY
+  billingCycle            String?  @default("MONTHLY") // MONTHLY, HALF_YEARLY, YEARLY
   status                  String   @default("ACTIVE") // ACTIVE, PENDING, CANCELLED, EXPIRED, HALTED
   cancelledAt             DateTime?
   createdAt               DateTime @default(now())

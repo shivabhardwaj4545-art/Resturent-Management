@@ -43,10 +43,20 @@ type RestaurantSubscriptionItem = {
   isActive: boolean;
   amount: number;
   paymentStatus: string;
+  status?: string;
   paymentMethod: string;
+  billingCycle?: string | null;
   razorpayOrderId?: string | null;
   razorpayPaymentId?: string | null;
   createdAt: string;
+  transactions?: Array<{
+    id: string;
+    status: string;
+    amount: number;
+    razorpayPaymentId?: string | null;
+    paidAt?: string | null;
+    createdAt: string;
+  }>;
   plan: SubscriptionPlan;
   restaurant: {
     id: string;
@@ -198,7 +208,7 @@ export function AdminSubscriptionsPage() {
 
   // Search & Filters for Subscriptions list
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'UNPAID' | 'FREE_TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PAID' | 'UNPAID' | 'FAILED' | 'FREE_TRIAL' | 'ACTIVE' | 'EXPIRED' | 'SUSPENDED'>('ALL');
 
   // Create Plan Mutation
   const createPlanMutation = useMutation({
@@ -402,12 +412,16 @@ export function AdminSubscriptionsPage() {
       const isExpired = new Date(sub.expiresAt).getTime() < now;
       const isSuspended = sub.restaurant.isSuspended;
       const isPaid = sub.paymentStatus === 'PAID';
+      const hasFailedPayment = sub.paymentStatus === 'FAILED' ||
+        sub.status === 'HALTED' ||
+        sub.transactions?.some((transaction) => transaction.status === 'FAILED');
 
       if (statusFilter === 'FREE_TRIAL' && !isFreeTrial) return false;
       if (statusFilter === 'PAID' && (!isPaid || isFreeTrial)) return false;
       if (statusFilter === 'UNPAID' && (isPaid || isFreeTrial)) return false;
-      if (statusFilter === 'ACTIVE' && (!sub.isActive || isExpired)) return false;
-      if (statusFilter === 'EXPIRED' && !isExpired) return false;
+      if (statusFilter === 'FAILED' && !hasFailedPayment) return false;
+      if (statusFilter === 'ACTIVE' && (!sub.isActive || isExpired || sub.status === 'CANCELLED')) return false;
+      if (statusFilter === 'EXPIRED' && !isExpired && sub.status !== 'EXPIRED') return false;
       if (statusFilter === 'SUSPENDED' && !isSuspended) return false;
 
       if (searchQuery.trim()) {
@@ -416,8 +430,11 @@ export function AdminSubscriptionsPage() {
         const matchesOwner = sub.restaurant.owner?.name?.toLowerCase().includes(q) || sub.restaurant.owner?.email?.toLowerCase().includes(q);
         const matchesPlan = sub.plan.name.toLowerCase().includes(q);
         const matchesPaymentId = sub.razorpayPaymentId?.toLowerCase().includes(q);
+        const matchesTransactionId = sub.transactions?.some((transaction) =>
+          transaction.razorpayPaymentId?.toLowerCase().includes(q)
+        );
         const matchesStatus = sub.paymentStatus?.toLowerCase().includes(q);
-        return matchesRest || matchesOwner || matchesPlan || matchesPaymentId || matchesStatus;
+        return matchesRest || matchesOwner || matchesPlan || matchesPaymentId || matchesTransactionId || matchesStatus;
       }
       return true;
     });
@@ -722,7 +739,7 @@ export function AdminSubscriptionsPage() {
                 </div>
 
                 <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto">
-                  {(['ALL', 'FREE_TRIAL', 'PAID', 'UNPAID', 'ACTIVE', 'EXPIRED', 'SUSPENDED'] as const).map((filter) => (
+                  {(['ALL', 'FREE_TRIAL', 'PAID', 'UNPAID', 'FAILED', 'ACTIVE', 'EXPIRED', 'SUSPENDED'] as const).map((filter) => (
                     <button
                       key={filter}
                       onClick={() => setStatusFilter(filter)}
@@ -741,6 +758,7 @@ export function AdminSubscriptionsPage() {
                       {filter === 'FREE_TRIAL' && '🎁 FREE TRIAL'}
                       {filter === 'PAID' && '✓ PAID'}
                       {filter === 'UNPAID' && '⏳ UNPAID'}
+                      {filter === 'FAILED' && '✕ PAYMENT FAILED'}
                       {filter === 'ALL' && 'ALL'}
                       {filter === 'ACTIVE' && 'ACTIVE'}
                       {filter === 'EXPIRED' && 'EXPIRED'}
@@ -770,10 +788,27 @@ export function AdminSubscriptionsPage() {
                       {filteredSubscriptions.map((sub) => {
                         const now = Date.now();
                         const isExpired = new Date(sub.expiresAt).getTime() < now;
-                        const days = Math.max(1, Math.round((new Date(sub.expiresAt).getTime() - new Date(sub.startsAt).getTime()) / (1000 * 60 * 60 * 24)));
                         const daysLeft = Math.max(0, Math.ceil((new Date(sub.expiresAt).getTime() - now) / (1000 * 60 * 60 * 24)));
                         const isFreeTrial = sub.paymentStatus === 'FREE_TRIAL' || sub.paymentMethod === 'FREE_TRIAL' || sub.plan.price === 0;
                         const isPaid = sub.paymentStatus === 'PAID';
+                        const cycleLabel = sub.billingCycle === 'YEARLY'
+                          ? 'Yearly'
+                          : sub.billingCycle === 'HALF_YEARLY'
+                            ? 'Every 6 months'
+                            : 'Monthly';
+                        const planStatus = isExpired || sub.status === 'EXPIRED'
+                          ? 'Expired'
+                          : sub.status === 'HALTED'
+                            ? 'Payment halted'
+                            : sub.status === 'FAILED'
+                              ? 'Payment failed'
+                              : sub.status === 'CANCELLED'
+                                ? 'Cancelled'
+                                : sub.paymentStatus === 'TRIAL_PENDING'
+                                  ? 'Awaiting admin'
+                                  : sub.isActive
+                                    ? 'Active'
+                                    : 'Inactive / disabled';
 
                         return (
                           <tr key={sub.id} className="hover:bg-muted/20 transition-colors">
@@ -845,7 +880,39 @@ export function AdminSubscriptionsPage() {
                                   {isFreeTrial ? 'FREE_TRIAL' : sub.paymentMethod}
                                 </span>
                               </div>
-                              {sub.razorpayPaymentId ? (
+                              {sub.transactions?.length ? (
+                                <div className="mt-1 max-h-28 max-w-[220px] space-y-1 overflow-y-auto">
+                                  {sub.transactions.map((transaction) => (
+                                    <div key={transaction.id} className="rounded-md border border-border/70 px-1.5 py-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`text-[9px] font-extrabold ${
+                                          transaction.status === 'SUCCESS'
+                                            ? 'text-emerald-600'
+                                            : transaction.status === 'FAILED'
+                                              ? 'text-red-600'
+                                              : 'text-amber-600'
+                                        }`}>
+                                          {transaction.status === 'SUCCESS' ? 'SUCCESSFUL' : transaction.status}
+                                        </span>
+                                        <span className="text-[9px] font-bold text-foreground">
+                                          ₹{transaction.amount.toLocaleString('en-IN')}
+                                        </span>
+                                      </div>
+                                      <div className="text-[9px] text-muted-foreground">
+                                        {new Date(transaction.paidAt || transaction.createdAt).toLocaleString()}
+                                      </div>
+                                      {transaction.razorpayPaymentId && (
+                                        <div
+                                          className="truncate text-[9px] text-muted-foreground font-mono"
+                                          title={transaction.razorpayPaymentId}
+                                        >
+                                          {transaction.razorpayPaymentId}
+                                        </div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : sub.razorpayPaymentId ? (
                                 <div className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate max-w-[140px]" title={sub.razorpayPaymentId}>
                                   {sub.razorpayPaymentId}
                                 </div>
@@ -867,6 +934,11 @@ export function AdminSubscriptionsPage() {
                                 <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/25 inline-flex items-center gap-1 shadow-sm">
                                   <Gift className="w-3 h-3 text-purple-500" />
                                   FREE TRIAL
+                                </span>
+                              ) : sub.paymentStatus === 'FAILED' ? (
+                                <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-red-500/10 text-red-600 border border-red-500/25 inline-flex items-center gap-1 shadow-sm">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  PAYMENT FAILED
                                 </span>
                               ) : isPaid ? (
                                 <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 inline-flex items-center gap-1 shadow-sm">
@@ -894,20 +966,24 @@ export function AdminSubscriptionsPage() {
                                     {daysLeft} days remaining
                                   </span>
                                 )}{' '}
-                                ({days}d cycle)
+                                ({cycleLabel}{sub.status === 'CANCELLED' ? ' · no further renewal' : ''})
                               </div>
                             </td>
 
                             {/* Status */}
                             <td className="py-3.5 px-4">
                               <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${
-                                sub.paymentStatus === 'TRIAL_PENDING'
+                                sub.status === 'HALTED' || sub.paymentStatus === 'FAILED'
+                                  ? 'bg-red-500/10 text-red-600 border border-red-500/20'
+                                  : sub.status === 'CANCELLED' || isExpired
+                                    ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
+                                    : sub.paymentStatus === 'TRIAL_PENDING'
                                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30'
                                   : sub.isActive && !isExpired
                                   ? 'bg-green-500/10 text-green-600 border border-green-500/20'
                                   : 'bg-red-500/10 text-red-600 border border-red-500/20'
                               }`}>
-                                {sub.paymentStatus === 'TRIAL_PENDING' ? '⏳ Awaiting Admin' : sub.isActive && !isExpired ? '🟢 Active' : '🔴 Inactive / Disabled'}
+                                {planStatus}
                               </span>
                             </td>
 
