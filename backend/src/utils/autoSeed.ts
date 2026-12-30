@@ -123,25 +123,10 @@ export async function ensureDatabaseSeeded(): Promise<void> {
       },
     ];
 
-    for (const p of defaultPlans) {
-      const existingPlan = await prisma.subscriptionPlan.findFirst({
-        where: { name: p.name },
-      }).catch(() => null);
-
-      if (!existingPlan) {
-        await prisma.subscriptionPlan.create({
-          data: p as any,
-        }).catch(() => { });
-      } else {
-        await prisma.subscriptionPlan.update({
-          where: { id: existingPlan.id },
-          data: {
-            price: p.price,
-            platformType: p.platformType,
-            features: p.features,
-          } as any,
-        }).catch(() => { });
-      }
+    // Only seed an empty table: admins can edit, rename and delete these plans afterwards.
+    const planCount = await prisma.subscriptionPlan.count();
+    if (planCount === 0) {
+      await prisma.subscriptionPlan.createMany({ data: defaultPlans, skipDuplicates: true });
     }
 
     const adminEmail = process.env.SUPER_ADMIN_EMAIL ?? 'admin@qrrestaurant.com';

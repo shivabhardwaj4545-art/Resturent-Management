@@ -7,7 +7,7 @@ import {
   Settings, Store, Users, BarChart3, LayoutDashboard, LogOut, Menu,
   Shield, CreditCard, Ticket, HandCoins, Plus, CheckCircle2, RefreshCw, Trash2, Star,
   Search, Filter, Lock, Unlock, Zap, Calendar, IndianRupee, AlertTriangle, Check, X,
-  Building2, Phone, Mail, ArrowUpRight, Copy, Loader2, Gift, Clock, Sparkles
+  Pencil, Building2, Phone, Mail, ArrowUpRight, Copy, Loader2, Gift, Clock, Sparkles
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
@@ -156,6 +156,33 @@ function formatPlanFeatures(features: string[] | Record<string, any>, platformTy
   return labels.length > 0 ? labels : Object.keys(features);
 }
 
+const PLAN_LIMITS = [
+  { key: 'qrCodes', label: 'QR Codes' },
+  { key: 'maxOrders', label: 'Orders / Month' },
+  { key: 'maxMenuItems', label: 'Menu Items' },
+];
+
+const PLAN_TOGGLES = [
+  { key: 'callWaiterEnabled', label: 'Waiter Call Bell' },
+  { key: 'roomServiceEnabled', label: 'Hotel Room Service' },
+  { key: 'aiEnabled', label: 'AI Menu Suggestions' },
+  { key: 'analyticsEnabled', label: 'Analytics & Reports' },
+  { key: 'customBranding', label: 'Custom Logo & Branding' },
+  { key: 'prioritySupport', label: '24/7 Priority Support' },
+  { key: 'dedicatedManager', label: 'Dedicated Manager' },
+];
+
+type PlanEditForm = {
+  id: string;
+  isFree: boolean;
+  name: string;
+  price: string;
+  platformType: string;
+  // Plans store features either as a list of text lines or as an object of limits and switches.
+  featureLines: string | null;
+  features: Record<string, any>;
+};
+
 export function AdminSubscriptionsPage() {
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
@@ -229,6 +256,51 @@ export function AdminSubscriptionsPage() {
     },
     onError: (err: any) => {
       toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to create plan');
+    },
+  });
+
+  // Edit Plan
+  const [editPlan, setEditPlan] = useState<PlanEditForm | null>(null);
+
+  const openEditPlan = (plan: SubscriptionPlan) => {
+    const isList = Array.isArray(plan.features);
+    setEditPlan({
+      id: plan.id,
+      isFree: plan.price === 0,
+      name: plan.name,
+      price: String(plan.price),
+      platformType: plan.platformType || 'RESTAURANT',
+      featureLines: isList ? (plan.features as string[]).join('\n') : null,
+      features: isList ? {} : { ...plan.features },
+    });
+  };
+
+  const updatePlanMutation = useMutation({
+    mutationFn: async (form: PlanEditForm) => {
+      let features: string[] | Record<string, any>;
+      if (form.featureLines !== null) {
+        features = form.featureLines.split('\n').map((f) => f.trim()).filter(Boolean);
+      } else {
+        features = { ...form.features };
+        for (const { key } of PLAN_LIMITS) {
+          if (features[key] === undefined || features[key] === '') delete features[key];
+          else features[key] = Number(features[key]);
+        }
+      }
+      await api.put(`/admin/subscriptions/${form.id}`, {
+        name: form.name.trim(),
+        price: Number(form.price),
+        platformType: form.platformType,
+        features,
+      });
+    },
+    onSuccess: () => {
+      toast.success('Subscription plan updated!');
+      setEditPlan(null);
+      qc.invalidateQueries({ queryKey: ['admin-subscriptions'] });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to update plan');
     },
   });
 
@@ -1235,6 +1307,15 @@ export function AdminSubscriptionsPage() {
 
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <button
+                                    type="button"
+                                    onClick={() => openEditPlan(plan)}
+                                    className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+                                    title="Edit Plan"
+                                    aria-label={`Edit ${plan.name}`}
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
                                     onClick={() => {
                                       if (confirm(`Are you sure you want to delete the plan "${plan.name}"?`)) {
                                         deletePlanMutation.mutate(plan.id);
@@ -1511,6 +1592,148 @@ export function AdminSubscriptionsPage() {
 
       {/* Extend / Update Free Days Modal */}
       <AnimatePresence>
+        {editPlan && (
+          <div key="edit-plan" className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <motion.form
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="edit-plan-title"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                updatePlanMutation.mutate(editPlan);
+              }}
+              className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-card border border-border rounded-3xl p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-border pb-3">
+                <h3 id="edit-plan-title" className="font-display font-extrabold text-base text-foreground">Edit Plan</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditPlan(null)}
+                  className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground"
+                  aria-label="Close"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <label className="block text-xs font-semibold text-muted-foreground">
+                Plan Name
+                <input
+                  required
+                  value={editPlan.name}
+                  onChange={(e) => setEditPlan({ ...editPlan, name: e.target.value })}
+                  className="mt-1.5 w-full px-3.5 py-2.5 bg-muted/30 border border-border rounded-xl text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-semibold text-muted-foreground">
+                  Price (₹ / month)
+                  <input
+                    required
+                    type="number"
+                    min={editPlan.isFree ? 0 : 1}
+                    step="0.01"
+                    disabled={editPlan.isFree}
+                    value={editPlan.price}
+                    onChange={(e) => setEditPlan({ ...editPlan, price: e.target.value })}
+                    className="mt-1.5 w-full px-3.5 py-2.5 bg-muted/30 border border-border rounded-xl text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20 disabled:opacity-60"
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-muted-foreground">
+                  Platform Type
+                  <select
+                    value={editPlan.platformType}
+                    onChange={(e) => setEditPlan({ ...editPlan, platformType: e.target.value })}
+                    className="mt-1.5 w-full px-3.5 py-2.5 bg-card border border-border rounded-xl text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  >
+                    <option value="RESTAURANT">Restaurant</option>
+                    <option value="HOTEL">Hotel</option>
+                    <option value="DUAL">Dual</option>
+                  </select>
+                </label>
+              </div>
+
+              {!editPlan.isFree && (
+                <p className="text-xs text-muted-foreground">
+                  {editPlan.name.toLowerCase().includes('enterprise')
+                    ? 'Enterprise plans are charged by the options the owner picks at checkout, not by this price.'
+                    : 'A new price applies to new subscriptions only. Existing subscribers keep their current price.'}
+                </p>
+              )}
+
+              {editPlan.featureLines !== null ? (
+                <label className="block text-xs font-semibold text-muted-foreground">
+                  Features (one per line)
+                  <textarea
+                    rows={6}
+                    value={editPlan.featureLines}
+                    onChange={(e) => setEditPlan({ ...editPlan, featureLines: e.target.value })}
+                    className="mt-1.5 w-full px-3.5 py-2.5 bg-muted/30 border border-border rounded-xl text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  />
+                </label>
+              ) : (
+                <>
+                  <div>
+                    <div className="grid grid-cols-3 gap-3">
+                      {PLAN_LIMITS.map(({ key, label }) => (
+                        <label key={key} className="block text-xs font-semibold text-muted-foreground">
+                          {label}
+                          <input
+                            type="number"
+                            min={-1}
+                            step={1}
+                            value={editPlan.features[key] ?? ''}
+                            onChange={(e) =>
+                              setEditPlan({ ...editPlan, features: { ...editPlan.features, [key]: e.target.value } })
+                            }
+                            className="mt-1.5 w-full px-3 py-2.5 bg-muted/30 border border-border rounded-xl text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1.5">Use -1 for unlimited.</p>
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-2">
+                    {PLAN_TOGGLES.map(({ key, label }) => (
+                      <label key={key} className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(editPlan.features[key])}
+                          onChange={(e) =>
+                            setEditPlan({ ...editPlan, features: { ...editPlan.features, [key]: e.target.checked } })
+                          }
+                          className="w-4 h-4 accent-primary"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditPlan(null)}
+                  className="px-4 py-2.5 rounded-xl text-sm font-bold border border-border text-foreground hover:bg-muted"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatePlanMutation.isPending}
+                  className="px-4 py-2.5 rounded-xl text-sm font-bold bg-primary text-primary-foreground disabled:opacity-60"
+                >
+                  {updatePlanMutation.isPending ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
         {showExtendFreeModal && (
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
             <motion.div

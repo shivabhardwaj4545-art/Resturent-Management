@@ -817,12 +817,39 @@ export async function updateSubscriptionPlan(req: AuthenticatedRequest, res: Res
   try {
     const id = req.params.id as string;
     const { name, price, platformType, features } = req.body;
+    const existing = await prisma.subscriptionPlan.findFirst({ where: { id, archivedAt: null } });
+    if (!existing) throw new AppError('Subscription plan not found.', 404, 'PLAN_NOT_FOUND');
+
+    const newName = name === undefined ? existing.name : String(name).trim();
+    if (!newName) throw new AppError('Plan name is required.', 400, 'INVALID_PLAN_NAME');
+
+    const newPrice = price === undefined ? existing.price : Number(price === '' ? NaN : price);
+    if (!Number.isFinite(newPrice) || newPrice < 0) {
+      throw new AppError('Plan price must be zero or more.', 400, 'INVALID_PLAN_PRICE');
+    }
+    // Free plans use the trial flow and paid plans use Razorpay, so a plan cannot switch between them.
+    if ((existing.price === 0) !== (newPrice === 0)) {
+      throw new AppError('A free plan cannot be made paid, or a paid plan free. Create a new plan instead.', 400, 'PLAN_TYPE_CHANGE');
+    }
+
+    const newPlatformType = platformType === undefined ? existing.platformType : String(platformType);
+    if (!['RESTAURANT', 'HOTEL', 'DUAL'].includes(newPlatformType)) {
+      throw new AppError('Platform type is invalid.', 400, 'INVALID_PLATFORM_TYPE');
+    }
+    if (
+      existing.price === 0 &&
+      newPlatformType !== existing.platformType &&
+      (await getOrCreateFreeTrialPlan()).id === id
+    ) {
+      throw new AppError('The platform type of the default free trial plan cannot be changed.', 400, 'DEFAULT_TRIAL_PLAN');
+    }
+
     const plan = await prisma.subscriptionPlan.update({
       where: { id },
       data: {
-        ...(name && { name }),
-        ...(price !== undefined && { price: parseFloat(price) }),
-        ...(platformType !== undefined && { platformType: String(platformType) }),
+        name: newName,
+        price: newPrice,
+        platformType: newPlatformType,
         ...(features !== undefined && { features }),
       } as any,
     });
