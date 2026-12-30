@@ -16,10 +16,11 @@ export type RazorpayBillingCycleDetails = {
   label: string;
 };
 
+// totalCount caps the UPI Autopay mandate at 10 years.
 const BILLING_CYCLES: Record<RazorpayBillingCycle, RazorpayBillingCycleDetails> = {
-  MONTHLY: { billingCycle: 'MONTHLY', months: 1, period: 'monthly', interval: 1, totalCount: 1200, label: 'monthly' },
-  HALF_YEARLY: { billingCycle: 'HALF_YEARLY', months: 6, period: 'monthly', interval: 6, totalCount: 200, label: 'every 6 months' },
-  YEARLY: { billingCycle: 'YEARLY', months: 12, period: 'yearly', interval: 1, totalCount: 100, label: 'yearly' },
+  MONTHLY: { billingCycle: 'MONTHLY', months: 1, period: 'monthly', interval: 1, totalCount: 120, label: 'monthly' },
+  HALF_YEARLY: { billingCycle: 'HALF_YEARLY', months: 6, period: 'monthly', interval: 6, totalCount: 20, label: 'every 6 months' },
+  YEARLY: { billingCycle: 'YEARLY', months: 12, period: 'yearly', interval: 1, totalCount: 10, label: 'yearly' },
 };
 
 export function getRazorpayBillingCycle(value: unknown): RazorpayBillingCycleDetails {
