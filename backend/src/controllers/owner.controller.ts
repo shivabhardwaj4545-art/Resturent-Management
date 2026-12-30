@@ -20,15 +20,14 @@ import { normalizeTableNumber } from './tableSession.controller';
 import {
   cancelRazorpaySubscription,
   confirmRazorpaySubscription,
-  createRazorpayPlan,
-  createRazorpaySubscription,
+  createRazorpayOrder,
   fetchRazorpaySubscription,
-  getRazorpayBillingCycle,
   getRazorpayBillingCycleForDays,
-  replacePendingRazorpaySubscription,
+  isRazorpayOrderPaid,
   verifyRazorpayCheckoutPayment,
   verifyRazorpaySubscriptionPayment,
 } from '../services/payment.razorpay.service';
+import { getPaidPeriodEnd } from '../services/subscription.payment.service';
 
 async function getOwnerRestaurant(
   ownerIdOrReq: string | AuthenticatedRequest,
@@ -2613,7 +2612,9 @@ export async function getOwnerSubscription(req: AuthenticatedRequest, res: Respo
     const pendingSubscription = subscriptions.find(
       (subscription) =>
         ['PENDING', 'FAILED'].includes(subscription.paymentStatus) &&
-        subscription.status === 'PENDING'
+        subscription.status === 'PENDING' &&
+        // Unpaid attempts from before the current plan started are no longer relevant.
+        (!activeSubscription || subscription.createdAt > activeSubscription.startsAt)
     ) || null;
     const now = new Date();
 
@@ -2836,112 +2837,95 @@ export async function createOwnerSubscriptionOrder(req: AuthenticatedRequest, re
       throw new AppError('Add a valid owner contact number in subscription billing settings before checkout.', 400, 'OWNER_PHONE_REQUIRED');
     }
 
-    const existingAutoRenewal = await prisma.restaurantSubscription.findFirst({
+    const activeAutoRenewal = await prisma.restaurantSubscription.findFirst({
       where: {
         restaurantId: restaurant.id,
         razorpaySubscriptionId: { not: null },
+        isActive: true,
+        status: 'ACTIVE',
         expiresAt: { gt: new Date() },
-        OR: [{ isActive: true }, { status: 'PENDING' }],
       },
       select: { id: true },
-      orderBy: { createdAt: 'desc' },
     });
-    if (existingAutoRenewal) {
+    if (activeAutoRenewal) {
       throw new AppError(
-        'An active or pending auto-renewing subscription already exists. Cancel it or finish its authorization before starting another.',
+        'Your current plan renews automatically. Cancel automatic renewal before paying for another plan.',
         409,
         'AUTO_RENEWAL_ALREADY_EXISTS'
       );
     }
+    await closePendingAutopayRequests(restaurant.id);
 
-    const existingPlan = await prisma.restaurantSubscription.findFirst({
-      where: {
-        planId: plan.id,
-        amount: pricing.totalPrice,
-        billingCycle: billingCycle.billingCycle,
-        razorpayPlanId: { not: null },
-      },
-      select: { razorpayPlanId: true },
-    });
-    const razorpayPlanId = existingPlan?.razorpayPlanId || (await createRazorpayPlan({
-      name: plan.name,
-      amount: pricing.totalPrice,
-      billingCycle: billingCycle.billingCycle,
-      notes: { internalPlanId: plan.id },
-    })).id;
-    const razorpaySubscription = await createRazorpaySubscription({
-      planId: razorpayPlanId,
-      totalCount: billingCycle.totalCount,
-      customerNotify: 1,
-      notes: {
-        restaurantId: restaurant.id,
-        planId: plan.id,
-      },
-    });
-
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + (pricing.days + 5) * 24 * 60 * 60 * 1000);
-
-    const pendingSubscription = await prisma.$transaction(async (tx) => {
-      const subscription = await tx.restaurantSubscription.create({
-        data: {
-          restaurantId: restaurant.id,
-          planId: plan.id,
-          startsAt: now,
-          expiresAt,
-          isActive: false,
-          amount: pricing.totalPrice,
-          paymentStatus: 'PENDING',
-          paymentMethod: 'RAZORPAY',
-          razorpaySubscriptionId: razorpaySubscription.id,
-          razorpayPlanId,
-          billingCycle: billingCycle.billingCycle,
-          status: 'PENDING',
-        },
-        include: { plan: true },
-      });
-
-      await tx.subscriptionAuditLog.create({
-        data: {
-          subscriptionId: subscription.id,
-          action: 'CREATED',
-          actorId: req.user!.id,
-          details: {
-            durationInDays: pricing.days,
+    // Reopen the same unpaid order instead of creating duplicates. Enterprise options can differ at the same price.
+    const reusable = pricing.customQuotas
+      ? null
+      : await prisma.restaurantSubscription.findFirst({
+          where: {
+            restaurantId: restaurant.id,
+            planId: plan.id,
+            amount: pricing.totalPrice,
             billingCycle: billingCycle.billingCycle,
-            platformType: plan.platformType,
-            customQuotas: pricing.customQuotas,
+            status: 'PENDING',
+            paymentStatus: { in: ['PENDING', 'FAILED'] },
+            razorpayOrderId: { not: null },
           },
-        },
-      });
+          orderBy: { createdAt: 'desc' },
+        });
 
-      return subscription;
-    });
+    let orderId: string;
+    let pendingSubscriptionId: string;
+    let authorized = false;
+    if (reusable?.razorpayOrderId) {
+      orderId = reusable.razorpayOrderId;
+      pendingSubscriptionId = reusable.id;
+      authorized = await isRazorpayOrderPaid(orderId);
+    } else {
+      const order = await createSubscriptionPaymentOrder(restaurant.id, plan.id, pricing.totalPrice);
+      const now = new Date();
+      const pendingSubscription = await prisma.$transaction(async (tx) => {
+        const subscription = await tx.restaurantSubscription.create({
+          data: {
+            restaurantId: restaurant.id,
+            planId: plan.id,
+            startsAt: now,
+            expiresAt: new Date(now.getTime() + pricing.days * 24 * 60 * 60 * 1000),
+            isActive: false,
+            amount: pricing.totalPrice,
+            paymentStatus: 'PENDING',
+            paymentMethod: 'RAZORPAY',
+            razorpayOrderId: order.id,
+            billingCycle: billingCycle.billingCycle,
+            status: 'PENDING',
+          },
+        });
+        await tx.subscriptionAuditLog.create({
+          data: {
+            subscriptionId: subscription.id,
+            action: 'CREATED',
+            actorId: req.user!.id,
+            details: {
+              durationInDays: pricing.days,
+              billingCycle: billingCycle.billingCycle,
+              platformType: plan.platformType,
+              customQuotas: pricing.customQuotas,
+            },
+          },
+        });
+        return subscription;
+      });
+      orderId = order.id;
+      pendingSubscriptionId = pendingSubscription.id;
+    }
 
     res.json({
       success: true,
       data: {
         isFree: false,
-        subscriptionId: razorpaySubscription.id,
-        pendingSubscriptionId: pendingSubscription.id,
-        amount: pricing.totalPrice,
-        amountInPaise: Math.round(pricing.totalPrice * 100),
-        currency: 'INR',
+        authorized,
+        orderId,
+        pendingSubscriptionId,
         keyId: process.env.RAZORPAY_KEY_ID,
-        planId: plan.id,
-        planName: plan.name,
-        durationInDays: pricing.days,
-        billingCycle: billingCycle.billingCycle,
-        restaurant: {
-          id: restaurant.id,
-          name: restaurant.name,
-          phone: restaurant.phone,
-        },
-        user: {
-          name: ownerUser?.name || 'Restaurant Owner',
-          email: ownerUser?.email && ownerUser.email.includes(':') ? ownerUser.email.split(':')[1] : (ownerUser?.email || ''),
-          phone: ownerPhone,
-        },
+        customer: getCheckoutCustomer(ownerUser, restaurant.name, ownerPhone),
       },
     });
   } catch (error) {
@@ -2949,63 +2933,60 @@ export async function createOwnerSubscriptionOrder(req: AuthenticatedRequest, re
   }
 }
 
-export async function getOwnerSubscriptionCheckoutDetails(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
+function createSubscriptionPaymentOrder(restaurantId: string, planId: string, amount: number) {
+  return createRazorpayOrder(amount, 'INR', `sub_${restaurantId.slice(-8)}_${Date.now()}`, { restaurantId, planId });
+}
+
+function getCheckoutCustomer(
+  owner: { name: string | null; email: string | null } | null,
+  restaurantName: string,
+  contact: string
+) {
+  const email = owner?.email || '';
+  return {
+    name: owner?.name || restaurantName,
+    email: email.includes(':') ? email.split(':')[1] : email,
+    contact,
+  };
+}
+
+async function isAutopayAuthorized(razorpaySubscriptionId: string): Promise<{ authorized: boolean; cancellable: boolean }> {
   try {
-    const restaurant = await getOwnerRestaurant(req);
-    const subscription = await prisma.restaurantSubscription.findFirst({
-      where: {
-        id: req.params.id as string,
-        restaurantId: restaurant.id,
-        status: 'PENDING',
-        razorpaySubscriptionId: { not: null },
-      },
-    });
-    if (!subscription?.razorpaySubscriptionId || !subscription.razorpayPlanId) {
-      throw new AppError('Pending Razorpay subscription was not found.', 404, 'SUBSCRIPTION_NOT_FOUND');
-    }
-
-    const razorpaySubscription = await fetchRazorpaySubscription(subscription.razorpaySubscriptionId);
-    if (
-      razorpaySubscription.id !== subscription.razorpaySubscriptionId ||
-      razorpaySubscription.plan_id !== subscription.razorpayPlanId
-    ) {
-      throw new AppError('Razorpay subscription does not match the stored plan.', 409, 'SUBSCRIPTION_PLAN_MISMATCH');
-    }
-    if (['authenticated', 'active'].includes(razorpaySubscription.status)) {
-      res.json({ success: true, data: { authorized: true } });
-      return;
-    }
-    if (!['created', 'pending'].includes(razorpaySubscription.status)) {
-      throw new AppError('This Razorpay subscription cannot be paid again. Contact support if it remains pending.', 409, 'SUBSCRIPTION_NOT_PAYABLE');
-    }
-
-    const ownerUser = await prisma.user.findUnique({
-      where: { id: req.user!.id },
-      select: { name: true, email: true, phone: true },
-    });
-    const ownerPhone = normalizeIndianMobile(ownerUser?.phone);
-    if (!/^[6-9]\d{9}$/.test(ownerPhone)) {
-      throw new AppError('Add a valid owner contact number in subscription billing settings before checkout.', 400, 'OWNER_PHONE_REQUIRED');
-    }
-    res.json({
-      success: true,
-      data: {
-        authorized: false,
-        subscriptionId: razorpaySubscription.id,
-        keyId: process.env.RAZORPAY_KEY_ID,
-        customer: {
-          name: ownerUser?.name || restaurant.name,
-          email: ownerUser?.email && ownerUser.email.includes(':') ? ownerUser.email.split(':')[1] : (ownerUser?.email || ''),
-          contact: ownerPhone,
-        },
-      },
-    });
+    const { status } = await fetchRazorpaySubscription(razorpaySubscriptionId);
+    return {
+      authorized: ['authenticated', 'active'].includes(status),
+      cancellable: ['created', 'pending'].includes(status),
+    };
   } catch (error) {
-    next(error);
+    logger.warn('Failed to fetch pending Razorpay autopay request:', error);
+    throw new AppError('Could not check your previous payment request with Razorpay. Please try again.', 502, 'PAYMENT_CONFIRMATION_FAILED');
+  }
+}
+
+async function cancelUnusedAutopay(razorpaySubscriptionId: string): Promise<void> {
+  try {
+    await cancelRazorpaySubscription(razorpaySubscriptionId, false);
+  } catch (error) {
+    logger.error(`Failed to cancel unused Razorpay autopay request ${razorpaySubscriptionId}:`, error);
+  }
+}
+
+/** Plans used to be sold with autopay. Close requests that were never approved so they cannot be charged later. */
+async function closePendingAutopayRequests(restaurantId: string): Promise<void> {
+  const pending = await prisma.restaurantSubscription.findMany({
+    where: { restaurantId, status: 'PENDING', razorpaySubscriptionId: { not: null } },
+    select: { id: true, razorpaySubscriptionId: true },
+  });
+  for (const request of pending) {
+    const { authorized, cancellable } = await isAutopayAuthorized(request.razorpaySubscriptionId!);
+    if (authorized) {
+      throw new AppError('Your previous payment was already approved. Press Pay Now on the pending plan to activate it.', 409, 'PAYMENT_ALREADY_APPROVED');
+    }
+    await prisma.restaurantSubscription.updateMany({
+      where: { id: request.id, status: 'PENDING' },
+      data: { status: 'CANCELLED', cancelledAt: new Date() },
+    });
+    if (cancellable) await cancelUnusedAutopay(request.razorpaySubscriptionId!);
   }
 }
 
@@ -3017,15 +2998,10 @@ export async function refreshOwnerSubscriptionCheckout(
   try {
     const restaurant = await getOwnerRestaurant(req);
     const subscription = await prisma.restaurantSubscription.findFirst({
-      where: {
-        id: req.params.id as string,
-        restaurantId: restaurant.id,
-        status: 'PENDING',
-        razorpaySubscriptionId: { not: null },
-      },
+      where: { id: req.params.id as string, restaurantId: restaurant.id, status: 'PENDING' },
     });
-    if (!subscription?.razorpaySubscriptionId || !subscription.razorpayPlanId) {
-      throw new AppError('Pending Razorpay subscription was not found.', 404, 'SUBSCRIPTION_NOT_FOUND');
+    if (!subscription || subscription.amount <= 0 || (!subscription.razorpayOrderId && !subscription.razorpaySubscriptionId)) {
+      throw new AppError('Pending payment was not found.', 404, 'SUBSCRIPTION_NOT_FOUND');
     }
 
     const ownerUser = await prisma.user.findUnique({
@@ -3037,104 +3013,61 @@ export async function refreshOwnerSubscriptionCheckout(
       throw new AppError('Add a valid owner contact number in subscription billing settings before checkout.', 400, 'OWNER_PHONE_REQUIRED');
     }
 
-    const currentSubscription = await fetchRazorpaySubscription(subscription.razorpaySubscriptionId);
-    if (
-      currentSubscription.id !== subscription.razorpaySubscriptionId ||
-      currentSubscription.plan_id !== subscription.razorpayPlanId
-    ) {
-      throw new AppError('Razorpay subscription does not match the stored plan.', 409, 'SUBSCRIPTION_PLAN_MISMATCH');
-    }
-    if (['authenticated', 'active'].includes(currentSubscription.status)) {
-      res.json({
-        success: true,
-        data: { authorized: true, subscriptionId: currentSubscription.id },
-      });
-      return;
-    }
-    if (!['created', 'pending', 'cancelled'].includes(currentSubscription.status)) {
-      throw new AppError('This Razorpay subscription cannot be replaced. Contact support if it remains pending.', 409, 'SUBSCRIPTION_NOT_PAYABLE');
-    }
-
-    const billingCycle = getRazorpayBillingCycle(subscription.billingCycle || 'MONTHLY');
-    const replacement = currentSubscription.status === 'cancelled'
-      ? await createRazorpaySubscription({
-          planId: subscription.razorpayPlanId,
-          totalCount: billingCycle.totalCount,
-          customerNotify: 0,
-          notes: {
-            restaurantId: restaurant.id,
-            planId: subscription.planId,
-            replacesSubscriptionId: currentSubscription.id,
-          },
-        })
-      : await replacePendingRazorpaySubscription({
-          subscriptionId: currentSubscription.id,
-          planId: subscription.razorpayPlanId,
-          totalCount: billingCycle.totalCount,
-          notes: {
-            restaurantId: restaurant.id,
-            planId: subscription.planId,
-            replacesSubscriptionId: currentSubscription.id,
-          },
-        });
-
-    try {
-      await prisma.$transaction(async (tx) => {
-        const updateResult = await tx.restaurantSubscription.updateMany({
-          where: {
-            id: subscription.id,
-            restaurantId: restaurant.id,
-            status: 'PENDING',
-            razorpaySubscriptionId: currentSubscription.id,
-          },
-          data: {
-            razorpaySubscriptionId: replacement.id,
-            paymentStatus: 'PENDING',
-            razorpayPaymentId: null,
-            razorpaySignature: null,
-          },
-        });
-        if (updateResult.count !== 1) {
-          throw new AppError('Pending subscription changed while checkout was being refreshed. Refresh and try again.', 409, 'SUBSCRIPTION_CHECKOUT_CHANGED');
-        }
-
-        await tx.subscriptionAuditLog.create({
-          data: {
-            subscriptionId: subscription.id,
-            action: 'CHECKOUT_REPLACED',
-            actorId: req.user!.id,
-            details: {
-              previousRazorpaySubscriptionId: currentSubscription.id,
-              replacementRazorpaySubscriptionId: replacement.id,
-            },
-          },
-        });
-      });
-    } catch (error) {
-      try {
-        await cancelRazorpaySubscription(replacement.id, false);
-      } catch (cleanupError) {
-        logger.error('Failed to cancel replacement Razorpay subscription after local checkout refresh failed:', cleanupError);
+    let orderId: string;
+    if (subscription.razorpaySubscriptionId) {
+      // Old autopay request: replace it with a one-time order.
+      const autopayId = subscription.razorpaySubscriptionId;
+      const { authorized, cancellable } = await isAutopayAuthorized(autopayId);
+      if (authorized) {
+        res.json({ success: true, data: { authorized: true, subscriptionId: autopayId } });
+        return;
       }
-      throw error;
+
+      const days = getBillingCycleDays(subscription.billingCycle);
+      const order = await createSubscriptionPaymentOrder(restaurant.id, subscription.planId, subscription.amount);
+      const now = new Date();
+      const updateResult = await prisma.restaurantSubscription.updateMany({
+        where: { id: subscription.id, status: 'PENDING', razorpaySubscriptionId: autopayId },
+        data: {
+          razorpaySubscriptionId: null,
+          razorpayPlanId: null,
+          razorpayOrderId: order.id,
+          razorpayPaymentId: null,
+          razorpaySignature: null,
+          paymentStatus: 'PENDING',
+          startsAt: now,
+          expiresAt: new Date(now.getTime() + days * 24 * 60 * 60 * 1000),
+        },
+      });
+      if (updateResult.count !== 1) {
+        throw new AppError('Your pending plan changed. Refresh the page and try again.', 409, 'SUBSCRIPTION_CHECKOUT_CHANGED');
+      }
+      if (cancellable) await cancelUnusedAutopay(autopayId);
+      orderId = order.id;
+    } else {
+      orderId = subscription.razorpayOrderId!;
+      if (await isRazorpayOrderPaid(orderId)) {
+        res.json({ success: true, data: { authorized: true, orderId } });
+        return;
+      }
     }
 
     res.json({
       success: true,
       data: {
         authorized: false,
-        subscriptionId: replacement.id,
+        orderId,
         keyId: process.env.RAZORPAY_KEY_ID,
-        customer: {
-          name: ownerUser?.name || restaurant.name,
-          email: ownerUser?.email && ownerUser.email.includes(':') ? ownerUser.email.split(':')[1] : (ownerUser?.email || ''),
-          contact: ownerPhone,
-        },
+        customer: getCheckoutCustomer(ownerUser, restaurant.name, ownerPhone),
       },
     });
   } catch (error) {
     next(error);
   }
+}
+
+function getBillingCycleDays(billingCycle: string | null): number {
+  return billingCycle === 'YEARLY' ? 365 : billingCycle === 'HALF_YEARLY' ? 180 : 30;
 }
 
 export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -3229,16 +3162,15 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
     const plan = subscription.plan;
     const now = new Date();
     let days = 30;
-    let expiresAt: Date;
+    let recurringExpiresAt: Date | null = null;
     if (isRecurring) {
-      days = subscription.billingCycle === 'YEARLY' ? 365 : subscription.billingCycle === 'HALF_YEARLY' ? 180 : 30;
-      expiresAt = recurringCurrentEnd || new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+      days = getBillingCycleDays(subscription.billingCycle);
+      recurringExpiresAt = recurringCurrentEnd || new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
     } else {
       days = Math.round((subscription.expiresAt.getTime() - subscription.startsAt.getTime()) / (24 * 60 * 60 * 1000));
       if (!LEGACY_SUBSCRIPTION_DURATIONS.includes(days as (typeof LEGACY_SUBSCRIPTION_DURATIONS)[number])) {
         throw new AppError('Stored subscription duration is invalid.', 500, 'INVALID_SUBSCRIPTION_DURATION');
       }
-      expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
     }
 
     const creationAudit = await prisma.subscriptionAuditLog.findFirst({
@@ -3279,11 +3211,19 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
       featureFlagsUpdate.customDomainEnabled = storedQuotas.customDomain;
     }
 
-    const [newSubscription, updatedRestaurant] = await prisma.$transaction(async (tx) => {
+    const activation = await prisma.$transaction(async (tx) => {
+      const expiresAt = recurringExpiresAt || await getPaidPeriodEnd(tx, {
+        subscriptionId: subscription.id,
+        restaurantId: restaurant.id,
+        planId: subscription.planId,
+        days,
+        now,
+      });
       const updateResult = await tx.restaurantSubscription.updateMany({
         where: {
           id: subscription.id,
-          paymentStatus: 'PENDING',
+          // A retry can succeed after an earlier attempt on the same order failed.
+          paymentStatus: { in: ['PENDING', 'FAILED'] },
           status: 'PENDING',
         },
         data: {
@@ -3297,9 +3237,7 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
           razorpaySignature: razorpaySignature || null,
         },
       });
-      if (updateResult.count !== 1) {
-        throw new AppError('Subscription order is no longer pending.', 409, 'SUBSCRIPTION_NOT_PENDING');
-      }
+      if (updateResult.count !== 1) return null;
 
       const activatedSubscription = await tx.restaurantSubscription.findUniqueOrThrow({
         where: { id: subscription.id },
@@ -3349,8 +3287,25 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
         },
       });
 
-      return [activatedSubscription, updatedRest] as const;
+      return { subscription: activatedSubscription, restaurant: updatedRest };
     });
+
+    if (!activation) {
+      // The Razorpay webhook can activate the plan while this request is running.
+      const current = await prisma.restaurantSubscription.findUnique({
+        where: { id: subscription.id },
+        include: { plan: true },
+      });
+      if (current?.isActive && current.paymentStatus === 'PAID' && (!verifiedPaymentId || current.razorpayPaymentId === verifiedPaymentId)) {
+        res.json({
+          success: true,
+          data: { subscription: current, restaurant },
+          message: 'Subscription payment was already verified.',
+        });
+        return;
+      }
+      throw new AppError('Subscription order is no longer pending.', 409, 'SUBSCRIPTION_NOT_PENDING');
+    }
 
     await cacheDelPattern(`menu:${restaurant.slug}*`);
 
@@ -3375,8 +3330,8 @@ export async function verifyOwnerSubscriptionPayment(req: AuthenticatedRequest, 
     res.json({
       success: true,
       data: {
-        subscription: newSubscription,
-        restaurant: updatedRestaurant,
+        subscription: activation.subscription,
+        restaurant: activation.restaurant,
       },
       message: `Payment successful! Subscribed to ${plan.name} for ${days} days.`,
     });

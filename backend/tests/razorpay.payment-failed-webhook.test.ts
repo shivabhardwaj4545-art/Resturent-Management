@@ -1,7 +1,7 @@
 const mockPrisma = {
   restaurantSubscription: {
     findFirst: jest.fn(),
-    update: jest.fn(),
+    updateMany: jest.fn(),
   },
   subscriptionTransaction: {
     findFirst: jest.fn(),
@@ -85,8 +85,8 @@ describe('Razorpay failed payment webhook', () => {
         action: 'PAYMENT_FAILED',
       }),
     });
-    expect(mockPrisma.restaurantSubscription.update).toHaveBeenCalledWith({
-      where: { id: subscription.id },
+    expect(mockPrisma.restaurantSubscription.updateMany).toHaveBeenCalledWith({
+      where: { id: subscription.id, paymentStatus: { not: 'PAID' } },
       data: { paymentStatus: 'FAILED' },
     });
     expect(res.status).toHaveBeenCalledWith(200);

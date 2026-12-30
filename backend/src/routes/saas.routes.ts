@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import {
   getSaasPlans,
-  createSaasSubscription,
   verifySaasSubscription,
   getCurrentSubscription,
   cancelSaasSubscription,
@@ -14,7 +13,6 @@ const router = Router();
 router.get('/plans', getSaasPlans);
 
 // Authenticated Restaurant Owner Subscription Management
-router.post('/subscriptions', authenticate, createSaasSubscription);
 router.post('/subscriptions/verify', authenticate, verifySaasSubscription);
 router.get('/subscriptions/current', authenticate, getCurrentSubscription);
 router.post('/subscriptions/:id/cancel', authenticate, cancelSaasSubscription);

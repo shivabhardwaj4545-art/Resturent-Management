@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { verifyRazorpayWebhookSignature } from '../services/payment.razorpay.service';
+import { getPaidPeriodEnd } from '../services/subscription.payment.service';
 import { AppError } from '../utils/AppError';
 import { emitNewOrder, emitNotification, emitOrderStatusUpdate } from '../services/socket.service';
 import { logger } from '../utils/logger';
@@ -323,8 +324,9 @@ export async function handleRazorpayWebhook(
           });
         }
 
-        await tx.restaurantSubscription.update({
-          where: { id: subscription.id },
+        // A late failure notice must not undo a later successful payment.
+        await tx.restaurantSubscription.updateMany({
+          where: { id: subscription.id, paymentStatus: { not: 'PAID' } },
           data: { paymentStatus: 'FAILED' },
         });
       });
@@ -369,7 +371,7 @@ export async function handleRazorpayWebhook(
           res.status(200).json({ success: true, message: 'Subscription payment was already processed' });
           return;
         }
-        if (subOrder.paymentStatus !== 'PENDING' || subOrder.status !== 'PENDING') {
+        if (!['PENDING', 'FAILED'].includes(subOrder.paymentStatus) || subOrder.status !== 'PENDING') {
           throw new AppError('Subscription order is no longer pending.', 409, 'SUBSCRIPTION_NOT_PENDING');
         }
 
@@ -382,15 +384,22 @@ export async function handleRazorpayWebhook(
         }
 
         await prisma.$transaction(async (tx) => {
+          const expiresAt = await getPaidPeriodEnd(tx, {
+            subscriptionId: subOrder.id,
+            restaurantId: subOrder.restaurantId,
+            planId: subOrder.planId,
+            days: durationInDays,
+            now,
+          });
           const updateResult = await tx.restaurantSubscription.updateMany({
-            where: { id: subOrder.id, paymentStatus: 'PENDING', status: 'PENDING' },
+            where: { id: subOrder.id, paymentStatus: { in: ['PENDING', 'FAILED'] }, status: 'PENDING' },
             data: {
               paymentStatus: 'PAID',
               isActive: true,
               status: 'ACTIVE',
               razorpayPaymentId,
               startsAt: now,
-              expiresAt: new Date(now.getTime() + durationInDays * 24 * 60 * 60 * 1000),
+              expiresAt,
             },
           });
           if (updateResult.count !== 1) {

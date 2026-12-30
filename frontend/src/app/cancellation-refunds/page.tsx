@@ -7,19 +7,17 @@ export default function CancellationRefundsPage() {
   return (
     <LegalPageLayout title="Cancellation & Refunds">
       <section>
-        <h2>Cancel recurring renewal</h2>
+        <h2>No automatic renewal</h2>
         <p>
-          You can stop future renewals from your subscription controls or, where supported, from
-          the UPI or bank app that manages your payment mandate. The cancellation takes effect after
-          Razorpay and the relevant payment provider or bank process it. Keep the provider’s
-          confirmation for your records.
+          Each subscription payment covers only the period you select. We do not charge you again
+          automatically, so there is nothing to cancel. To stop using a paid plan, simply do not pay
+          for another period.
         </p>
       </section>
       <section>
         <h2>Current subscription period</h2>
         <p>
-          Cancellation stops future renewal; it does not automatically end a period that has already
-          been paid for. Access remains available until the current paid period expires. We do not
+          Choosing not to renew does not end a period that has already been paid for. Access remains available until the current paid period expires. We do not
           provide prorated refunds for unused time in an active paid period.
         </p>
       </section>

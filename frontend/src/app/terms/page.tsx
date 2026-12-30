@@ -28,9 +28,9 @@ export default function TermsPage() {
         <h2>Plans, payment and renewal</h2>
         <p>
           Plan prices, billing periods and included features are shown before checkout. Paid
-          subscriptions are processed through Razorpay and may use a recurring payment mandate.
-          Activation follows successful payment verification. Renewal can be stopped through the
-          subscription controls or, where supported, through the customer’s UPI or bank app.
+          subscriptions are one-time payments processed through Razorpay for the selected period.
+          They do not renew automatically; to continue after expiry, pay for a new period from the
+          subscription page. Activation follows successful payment verification.
           Provider or bank processing may take time; access to a paid period continues until its
           expiry unless the account is otherwise suspended. See{' '}
           <a href="/cancellation-refunds">Cancellation &amp; Refunds</a> for details.

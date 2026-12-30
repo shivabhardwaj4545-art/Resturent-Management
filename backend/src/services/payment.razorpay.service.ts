@@ -66,6 +66,7 @@ export async function createRazorpayOrder(
       amount: Math.round(amount * 100), // amount in paise
       currency,
       receipt: receipt.slice(0, 40),
+      payment_capture: true,
       notes,
     });
     return {
@@ -77,6 +78,17 @@ export async function createRazorpayOrder(
   } catch (err: any) {
     logger.error('Failed to create Razorpay order:', err?.message || err);
     throw new AppError(err?.error?.description || err.message || 'Failed to initialize payment gateway order.', 500, 'RAZORPAY_ORDER_FAILED');
+  }
+}
+
+export async function isRazorpayOrderPaid(orderId: string): Promise<boolean> {
+  try {
+    const order = await getRazorpay().orders.fetch(orderId);
+    return order.status === 'paid';
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.warn('Failed to fetch Razorpay order:', error);
+    throw new AppError('Could not check the payment with Razorpay. Please try again.', 502, 'PAYMENT_CONFIRMATION_FAILED');
   }
 }
 

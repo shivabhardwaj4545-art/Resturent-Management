@@ -144,7 +144,7 @@ export function OwnerSubscriptionPage() {
   const [selectedPlatformFilter, setSelectedPlatformFilter] = useState<'ALL' | 'FREE' | 'PAID' | 'ENTERPRISE'>('ALL');
   const [showEnterpriseModal, setShowEnterpriseModal] = useState<Plan | null>(null);
   const [recentInitiatedOrder, setRecentInitiatedOrder] = useState<{
-    subscriptionId: string;
+    orderId: string;
     pendingSubscriptionRecordId: string;
     planId: string;
     planName: string;
@@ -479,89 +479,86 @@ export function OwnerSubscriptionPage() {
         return;
       }
 
-      setRecentInitiatedOrder({
-        subscriptionId: orderData.subscriptionId,
+      const initiatedOrder = {
+        orderId: orderData.orderId,
         pendingSubscriptionRecordId: orderData.pendingSubscriptionId,
         planId: plan.id,
         planName: plan.name,
         amount: cyclePrice,
         durationInDays,
-      });
-
-      if (!orderData.keyId) {
-        toast.error('Razorpay is not configured. Please contact support; your plan has not been activated.');
-        setSubscribingPlanId(null);
-        return;
-      }
-
-      // 2. Load Razorpay Standard Checkout so the owner's contact details can be prefilled.
-      const isLoaded = await loadRazorpayScript();
-      if (!isLoaded || !(window as any).Razorpay) {
-        toast.error('Razorpay checkout could not be loaded. Please try again; your plan has not been activated.');
-        setSubscribingPlanId(null);
-        return;
-      }
-
-      // 3. Launch Razorpay Checkout Modal
-      const callbackUrl = typeof window !== 'undefined'
-        ? `${window.location.origin}/owner/subscription?callback=true&plan_id=${plan.id}&subscription_id=${orderData.subscriptionId}`
-        : undefined;
-
-      const options = {
-        key: orderData.keyId,
-        subscription_id: orderData.subscriptionId,
-        name: orderData.restaurant?.name || 'EZ-Restaurant',
-        description: `${plan.name} — ${getDurationLabel(durationInDays)} auto-renewal`,
-        callback_url: callbackUrl,
-        redirect: false,
-        prefill: {
-          name: orderData.user?.name || orderData.restaurant?.name,
-          email: orderData.user?.email || '',
-          contact: normalizedBillingPhone,
-        },
-        theme: {
-          color: '#f97316',
-        },
-        handler: async (response: any) => {
-          verifyPaymentMutation.mutate({
-            planId: plan.id,
-            razorpaySubscriptionId: response.razorpay_subscription_id || orderData.subscriptionId,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-          });
-        },
-        modal: {
-          ondismiss: () => {
-            setSubscribingPlanId(null);
-            setRecentInitiatedOrder({
-              subscriptionId: orderData.subscriptionId,
-              pendingSubscriptionRecordId: orderData.pendingSubscriptionId,
-              planId: plan.id,
-              planName: plan.name,
-              amount: cyclePrice,
-              durationInDays,
-            });
-            toast.info('Payment was not completed.', {
-              description: 'Your plan remains pending. You can retry the payment from this page.',
-              duration: 8000,
-            });
-          },
-        },
       };
-
-      const rzp = new (window as any).Razorpay(options);
-      rzp.on('payment.failed', (resp: any) => {
-        const message = resp.error?.description || 'Transaction declined';
-        setPaymentFailureMessage(message);
-        toast.error(`Payment failed: ${message}`);
-        setSubscribingPlanId(null);
-        refetch();
+      setRecentInitiatedOrder(initiatedOrder);
+      await openCheckout(orderData, {
+        planId: plan.id,
+        description: `${plan.name} - ${getDurationLabel(durationInDays)}`,
       });
-      rzp.open();
     } catch (err: any) {
-      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to initiate Razorpay subscription order');
+      toast.error(err.response?.data?.error || err.response?.data?.message || err.message || 'Could not start the payment. Please try again.');
       setSubscribingPlanId(null);
     }
+  };
+
+  // Opens Razorpay for a one-time payment, or verifies it if the order was already paid.
+  const openCheckout = async (
+    checkout: {
+      authorized?: boolean;
+      orderId?: string;
+      subscriptionId?: string;
+      keyId?: string;
+      customer?: { name: string; email: string; contact: string };
+    },
+    payment: { planId?: string; description: string }
+  ) => {
+    if (checkout.authorized) {
+      verifyPaymentMutation.mutate({
+        planId: payment.planId,
+        razorpayOrderId: checkout.orderId,
+        razorpaySubscriptionId: checkout.subscriptionId,
+      });
+      return;
+    }
+    if (!checkout.keyId || !checkout.orderId) {
+      throw new Error('Razorpay checkout details were incomplete. Please refresh and try again.');
+    }
+    const isLoaded = await loadRazorpayScript();
+    if (!isLoaded || !(window as any).Razorpay) {
+      throw new Error('Razorpay checkout could not be loaded. Please try again.');
+    }
+
+    const rzp = new (window as any).Razorpay({
+      key: checkout.keyId,
+      order_id: checkout.orderId,
+      name: 'EZ-Restaurant',
+      description: payment.description,
+      prefill: { ...checkout.customer, contact: normalizedBillingPhone },
+      theme: { color: '#f97316' },
+      handler: (response: any) => {
+        verifyPaymentMutation.mutate({
+          planId: payment.planId,
+          razorpayOrderId: response.razorpay_order_id || checkout.orderId,
+          razorpayPaymentId: response.razorpay_payment_id,
+          razorpaySignature: response.razorpay_signature,
+        });
+      },
+      modal: {
+        ondismiss: () => {
+          setSubscribingPlanId(null);
+          refetch();
+          toast.info('Payment was not completed.', {
+            description: 'Your plan remains pending. You can retry the payment from this page.',
+            duration: 8000,
+          });
+        },
+      },
+    });
+    rzp.on('payment.failed', (resp: any) => {
+      const message = resp.error?.description || 'Transaction declined';
+      setPaymentFailureMessage(message);
+      toast.error(`Payment failed: ${message}`);
+      setSubscribingPlanId(null);
+      refetch();
+    });
+    rzp.open();
   };
 
   const handlePayNow = async (
@@ -569,73 +566,22 @@ export function OwnerSubscriptionPage() {
     recent?: typeof recentInitiatedOrder
   ) => {
     setPaymentFailureMessage(null);
-    const subscriptionId = recent?.subscriptionId || subscription?.razorpaySubscriptionId;
     const pendingSubscriptionRecordId = recent?.pendingSubscriptionRecordId || subscription?.id;
-    const planId = recent?.planId || subscription?.planId;
-
-    if (!subscriptionId && subscription?.razorpayOrderId) {
-      verifyPaymentMutation.mutate({
-        planId,
-        razorpayOrderId: subscription.razorpayOrderId,
-      });
-      return;
-    }
-    if (!subscriptionId || !pendingSubscriptionRecordId) {
+    if (!pendingSubscriptionRecordId) {
       toast.error('Pending subscription details were not found. Refresh and try again.');
       return;
     }
     if (!ensureSavedBillingPhone()) return;
-    if (!window.confirm(
-      'To apply your updated owner phone number, the existing unpaid Razorpay checkout will be canceled and replaced with a fresh checkout. Payment history will be kept. Continue?'
-    )) return;
 
     try {
       setIsOpeningCheckout(true);
       const response = await api.post(`/owner/subscription/${pendingSubscriptionRecordId}/refresh-checkout`);
-      const paymentDetails = response.data.data;
-      if (paymentDetails.authorized) {
-        verifyPaymentMutation.mutate({ planId, razorpaySubscriptionId: paymentDetails.subscriptionId || subscriptionId });
-        return;
-      }
-      if (!paymentDetails.keyId || !paymentDetails.subscriptionId) {
-        throw new Error('Razorpay checkout details were incomplete. Please refresh and try again.');
-      }
-      const isLoaded = await loadRazorpayScript();
-      if (!isLoaded || !(window as any).Razorpay) {
-        throw new Error('Razorpay checkout could not be loaded. Please try again.');
-      }
-
       const durationInDays = recent?.durationInDays ||
         (subscription?.billingCycle === 'YEARLY' ? 365 : subscription?.billingCycle === 'HALF_YEARLY' ? 180 : 30);
-      const checkout = new (window as any).Razorpay({
-        key: paymentDetails.keyId,
-        subscription_id: paymentDetails.subscriptionId,
-        name: data?.restaurant?.name || 'EZ-Restaurant',
-        description: `${recent?.planName || subscription?.plan.name || 'Restaurant'} — ${getDurationLabel(durationInDays)} auto-renewal`,
-        prefill: {
-          ...paymentDetails.customer,
-          contact: normalizedBillingPhone,
-        },
-        theme: { color: '#f97316' },
-        handler: (response: any) => {
-          verifyPaymentMutation.mutate({
-            planId,
-            razorpaySubscriptionId: response.razorpay_subscription_id || paymentDetails.subscriptionId,
-            razorpayPaymentId: response.razorpay_payment_id,
-            razorpaySignature: response.razorpay_signature,
-          });
-        },
-        modal: {
-          ondismiss: () => toast.info('Payment was not completed. Your plan remains pending; you can retry it.'),
-        },
+      await openCheckout(response.data.data, {
+        planId: recent?.planId || subscription?.planId,
+        description: `${recent?.planName || subscription?.plan.name || 'Restaurant'} - ${getDurationLabel(durationInDays)}`,
       });
-      checkout.on('payment.failed', (resp: any) => {
-        const message = resp.error?.description || 'Transaction declined';
-        setPaymentFailureMessage(message);
-        toast.error(`Payment failed: ${message}`);
-        refetch();
-      });
-      checkout.open();
     } catch (err: any) {
       toast.error(err.response?.data?.error || err.response?.data?.message || err.message || 'Could not open Razorpay. Please try again.');
     } finally {
@@ -730,8 +676,8 @@ export function OwnerSubscriptionPage() {
                     {paymentFailed
                       ? `The last payment attempt failed${data?.pendingSubscription?.plan?.name ? ` for ${data.pendingSubscription.plan.name}` : ''}${paymentFailureMessage ? `: ${paymentFailureMessage}` : '.'} Retry it securely with Razorpay.`
                       : recentInitiatedOrder
-                      ? `Checkout for ${recentInitiatedOrder.planName} was closed before completion. Your plan remains pending; retry ₹${recentInitiatedOrder.amount.toLocaleString('en-IN')} every ${getDurationLabel(recentInitiatedOrder.durationInDays)} when ready.`
-                      : `Razorpay subscription for ${data?.pendingSubscription?.plan?.name || 'your plan'} is awaiting authorization.`}
+                      ? `Checkout for ${recentInitiatedOrder.planName} was closed before completion. Your plan remains pending; retry ₹${recentInitiatedOrder.amount.toLocaleString('en-IN')} for ${getDurationLabel(recentInitiatedOrder.durationInDays)} when ready.`
+                      : `Payment for ${data?.pendingSubscription?.plan?.name || 'your plan'} is not completed yet.`}
                   </p>
                 </div>
               </div>
@@ -1061,7 +1007,7 @@ export function OwnerSubscriptionPage() {
                                 )}
                                 {!isFree && (
                                   <p className="mt-1.5 text-[11px] text-muted-foreground">
-                                    Auto-renews every {getDurationLabel(duration)} until cancelled.
+                                    One-time payment for {getDurationLabel(duration)}. No automatic charges.
                                   </p>
                                 )}
                               </div>
@@ -1152,16 +1098,10 @@ export function OwnerSubscriptionPage() {
                             const effectiveMonthlyPrice = enterprisePricing ? enterprisePricing.monthlyTotal : plan.price;
                             const cyclePrice = getPlanPriceForDuration(effectiveMonthlyPrice, duration);
                             const isActiveThisTrial = isFree && isCurrentPlan;
-                            const pendingSubscription = data?.pendingSubscription;
                             const hasActiveRecurring = Boolean(
-                              activeSub?.razorpaySubscriptionId && new Date(activeSub.expiresAt) > new Date()
+                              activeSub?.razorpaySubscriptionId && activeSub.status === 'ACTIVE' && new Date(activeSub.expiresAt) > new Date()
                             );
-                            const hasPendingSubscription = Boolean(
-                              pendingSubscription?.razorpaySubscriptionId || recentInitiatedOrder?.subscriptionId
-                            );
-                            const pendingPlanId = recentInitiatedOrder?.planId || pendingSubscription?.planId;
-                            const isPayNowPlan = hasPendingSubscription && pendingPlanId === plan.id;
-                            const isBillingBlocked = hasActiveRecurring || (hasPendingSubscription && !isPayNowPlan);
+                            const isBillingBlocked = hasActiveRecurring;
 
                             if (isFree) {
                               if (isActiveThisTrial) {
@@ -1199,10 +1139,8 @@ export function OwnerSubscriptionPage() {
 
                             return (
                               <button
-                                onClick={() => isPayNowPlan
-                                  ? handlePayNow(pendingSubscription, recentInitiatedOrder)
-                                  : handleBuy(plan, duration)}
-                                disabled={buySubscriptionMutation.isPending || verifyPaymentMutation.isPending || isBillingBlocked || (isPayNowPlan && isOpeningCheckout)}
+                                onClick={() => handleBuy(plan, duration)}
+                                disabled={buySubscriptionMutation.isPending || verifyPaymentMutation.isPending || isBillingBlocked || isOpeningCheckout || subscribingPlanId !== null}
                                 className={`w-full py-3 px-4 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-md cursor-pointer active:scale-98 ${isCurrentPlan
                                     ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                     : isEnterprise
@@ -1213,18 +1151,7 @@ export function OwnerSubscriptionPage() {
                                   }`}
                               >
                                 {isBillingBlocked ? (
-                                  <span>
-                                    {hasActiveRecurring
-                                      ? activeSub?.status === 'CANCELLED'
-                                        ? 'Automatic renewal cancelled'
-                                        : 'Auto-renewing subscription already active'
-                                      : 'Pay pending plan above'}
-                                  </span>
-                                ) : isPayNowPlan ? (
-                                  <>
-                                    <CreditCard className="w-4 h-4" />
-                                    <span>Pay Now</span>
-                                  </>
+                                  <span>Auto-renewing subscription already active</span>
                                 ) : subscribingPlanId === plan.id ? (
                                   <>
                                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1233,7 +1160,7 @@ export function OwnerSubscriptionPage() {
                                 ) : isCurrentPlan ? (
                                   <>
                                     <RefreshCw className="w-4 h-4" />
-                                    <span>Renew every {getDurationLabel(duration)} · ₹{cyclePrice.toLocaleString('en-IN')}</span>
+                                    <span>Renew for {getDurationLabel(duration)} · ₹{cyclePrice.toLocaleString('en-IN')}</span>
                                   </>
                                 ) : (
                                   <>
