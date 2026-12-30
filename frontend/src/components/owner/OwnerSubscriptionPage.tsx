@@ -258,7 +258,7 @@ export function OwnerSubscriptionPage() {
       toast.success('Owner payment contact saved.');
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || err.message || 'Could not save the owner contact number.');
+      toast.error(err.response?.data?.error || err.response?.data?.message || err.message || 'Could not save the owner contact number.');
     },
   });
 
@@ -307,7 +307,7 @@ export function OwnerSubscriptionPage() {
       }, 1200);
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Payment verification failed. Please check with your payment provider or contact support.');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Payment verification failed. Please check with your payment provider or contact support.');
       setSubscribingPlanId(null);
     },
   });
@@ -381,7 +381,7 @@ export function OwnerSubscriptionPage() {
       }, 1200);
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to complete subscription purchase.');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to complete subscription purchase.');
       setSubscribingPlanId(null);
     },
   });
@@ -397,7 +397,7 @@ export function OwnerSubscriptionPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Could not cancel automatic renewal.');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Could not cancel automatic renewal.');
     },
   });
 
@@ -559,7 +559,7 @@ export function OwnerSubscriptionPage() {
       });
       rzp.open();
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to initiate Razorpay subscription order');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to initiate Razorpay subscription order');
       setSubscribingPlanId(null);
     }
   };
@@ -637,7 +637,7 @@ export function OwnerSubscriptionPage() {
       });
       checkout.open();
     } catch (err: any) {
-      toast.error(err.response?.data?.message || err.message || 'Could not open Razorpay. Please try again.');
+      toast.error(err.response?.data?.error || err.response?.data?.message || err.message || 'Could not open Razorpay. Please try again.');
     } finally {
       setIsOpeningCheckout(false);
     }
