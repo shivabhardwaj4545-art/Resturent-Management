@@ -1213,7 +1213,14 @@ export function OwnerSubscriptionPage() {
                           : 'Monthly';
                       const isExpired = sub.status === 'EXPIRED' ||
                         (!sub.isActive && new Date(sub.expiresAt).getTime() <= Date.now());
-                      const statusLabel = sub.paymentStatus === 'FAILED'
+                      // Unpaid attempts that were closed, or replaced by the plan that is active now.
+                      const isAbandoned = !sub.isActive &&
+                        ['PENDING', 'FAILED'].includes(sub.paymentStatus || '') &&
+                        (sub.status === 'CANCELLED' ||
+                          Boolean(activeSub && new Date(sub.startsAt) < new Date(activeSub.startsAt)));
+                      const statusLabel = isAbandoned
+                        ? 'Not Completed'
+                        : sub.paymentStatus === 'FAILED'
                         ? 'Payment Failed'
                         : sub.status === 'HALTED'
                           ? 'Payment Halted'
@@ -1228,7 +1235,9 @@ export function OwnerSubscriptionPage() {
                                   : sub.isActive
                                     ? 'Active'
                                     : 'Inactive';
-                      const statusClass = sub.paymentStatus === 'FAILED' || sub.status === 'HALTED'
+                      const statusClass = isAbandoned
+                        ? 'bg-muted text-muted-foreground border border-border'
+                        : sub.paymentStatus === 'FAILED' || sub.status === 'HALTED'
                         ? 'bg-red-500/10 text-red-600 border border-red-500/20'
                         : sub.paymentStatus === 'PENDING' || sub.paymentStatus === 'TRIAL_PENDING'
                           ? 'bg-amber-500/10 text-amber-600 border border-amber-500/20'
@@ -1279,14 +1288,16 @@ export function OwnerSubscriptionPage() {
                               </div>
                             ) : (
                               <div className="text-[10px] text-muted-foreground">
-                                <span className="font-semibold text-foreground">{sub.paymentStatus || 'UNKNOWN'}</span>
+                                <span className="font-semibold text-foreground">{isAbandoned ? 'NOT PAID' : sub.paymentStatus || 'UNKNOWN'}</span>
                                 {' · '}₹{(sub.amount ?? 0).toLocaleString('en-IN')}
                                 {sub.razorpayPaymentId && (
                                   <div className="max-w-[200px] truncate font-mono" title={sub.razorpayPaymentId}>
                                     {sub.razorpayPaymentId}
                                   </div>
                                 )}
-                                {sub.paymentStatus === 'PENDING' && <div>No payment attempt recorded yet</div>}
+                                {isAbandoned
+                                  ? <div>Closed without payment</div>
+                                  : sub.paymentStatus === 'PENDING' && <div>No payment attempt recorded yet</div>}
                               </div>
                             )}
                           </td>
