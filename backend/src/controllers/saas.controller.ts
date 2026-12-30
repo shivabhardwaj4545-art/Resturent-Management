@@ -36,6 +36,7 @@ async function getOwnerRestaurant(ownerId: string) {
 export async function getSaasPlans(_req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const plans = await prisma.subscriptionPlan.findMany({
+      where: { archivedAt: null },
       orderBy: { price: 'asc' },
     });
 
@@ -68,8 +69,8 @@ export async function createSaasSubscription(
       throw new AppError('Plan ID is required.', 400, 'PLAN_ID_REQUIRED');
     }
 
-    const plan = await prisma.subscriptionPlan.findUnique({
-      where: { id: planId },
+    const plan = await prisma.subscriptionPlan.findFirst({
+      where: { id: planId, archivedAt: null },
     });
 
     if (!plan) {

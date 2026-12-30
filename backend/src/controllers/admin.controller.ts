@@ -589,12 +589,14 @@ export async function getOrCreateFreeTrialPlan(platformType: string = 'RESTAURAN
     where: {
       price: 0,
       platformType: 'RESTAURANT',
+      archivedAt: null,
     },
+    orderBy: { createdAt: 'asc' },
   });
 
   if (!plan) {
     plan = await prisma.subscriptionPlan.findFirst({
-      where: { price: 0, name: { contains: 'Restaurant', mode: 'insensitive' } },
+      where: { price: 0, archivedAt: null, name: { contains: 'Restaurant', mode: 'insensitive' } },
     });
   }
 
@@ -716,6 +718,7 @@ export async function getSubscriptionPlans(_req: AuthenticatedRequest, res: Resp
 
     const [plans, subscriptions, freeTrialSettingDb] = await Promise.all([
       prisma.subscriptionPlan.findMany({
+        where: { archivedAt: null },
         orderBy: { price: 'asc' },
         include: {
           _count: { select: { subscriptions: true } },
@@ -792,14 +795,20 @@ export async function getSubscriptionPlans(_req: AuthenticatedRequest, res: Resp
 export async function createSubscriptionPlan(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const { name, price, platformType = 'RESTAURANT', features } = req.body as { name: string; price: number; platformType?: string; features: Record<string, unknown> };
-    const plan = await prisma.subscriptionPlan.create({
-      data: {
-        name,
-        price: parseFloat(String(price)),
-        platformType: String(platformType || 'RESTAURANT'),
-        features: features as any,
-      } as any,
+    const data = {
+      name,
+      price: parseFloat(String(price)),
+      platformType: String(platformType || 'RESTAURANT'),
+      features: features as any,
+    };
+    // Plan names are unique, so reusing a deleted plan's name restores that plan.
+    const archivedPlan = await prisma.subscriptionPlan.findFirst({
+      where: { name, archivedAt: { not: null } },
+      select: { id: true },
     });
+    const plan = archivedPlan
+      ? await prisma.subscriptionPlan.update({ where: { id: archivedPlan.id }, data: { ...data, archivedAt: null } })
+      : await prisma.subscriptionPlan.create({ data });
     res.status(201).json({ success: true, data: { plan }, message: 'Subscription plan created' });
   } catch (error) { next(error); }
 }
@@ -824,13 +833,23 @@ export async function updateSubscriptionPlan(req: AuthenticatedRequest, res: Res
 export async function deleteSubscriptionPlan(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
   try {
     const id = req.params.id as string;
+    const plan = await prisma.subscriptionPlan.findFirst({ where: { id, archivedAt: null } });
+    if (!plan) throw new AppError('Subscription plan not found.', 404, 'PLAN_NOT_FOUND');
+
+    // Deleted restaurants are hidden from the admin list, so they must not block deletion.
     const activeSubCount = await prisma.restaurantSubscription.count({
-      where: { planId: id, isActive: true },
+      where: { planId: id, isActive: true, restaurant: { deletedAt: null } },
     });
     if (activeSubCount > 0) {
-      throw new AppError(`Cannot delete plan: ${activeSubCount} active restaurant subscriptions are currently using it.`, 400, 'PLAN_IN_USE');
+      throw new AppError(`Cannot delete plan: ${activeSubCount} active restaurant subscription(s) are currently using it. Move them to another plan first.`, 400, 'PLAN_IN_USE');
     }
-    await prisma.subscriptionPlan.delete({ where: { id } });
+
+    if (plan.price === 0 && (await getOrCreateFreeTrialPlan()).id === id) {
+      throw new AppError('Cannot delete this plan: it is assigned automatically to new restaurants as their free trial.', 400, 'DEFAULT_TRIAL_PLAN');
+    }
+
+    // Archive instead of deleting: past subscriptions and payments still reference this plan.
+    await prisma.subscriptionPlan.update({ where: { id }, data: { archivedAt: new Date() } });
     res.json({ success: true, message: 'Subscription plan deleted successfully' });
   } catch (error) { next(error); }
 }
@@ -1073,7 +1092,7 @@ export async function assignRestaurantSubscription(req: AuthenticatedRequest, re
 
     const [restaurant, plan] = await Promise.all([
       prisma.restaurant.findFirst({ where: { id, deletedAt: null } }),
-      prisma.subscriptionPlan.findUnique({ where: { id: planId } }),
+      prisma.subscriptionPlan.findFirst({ where: { id: planId, archivedAt: null } }),
     ]);
 
     if (!restaurant) throw new AppError('Restaurant not found.', 404, 'RESTAURANT_NOT_FOUND');

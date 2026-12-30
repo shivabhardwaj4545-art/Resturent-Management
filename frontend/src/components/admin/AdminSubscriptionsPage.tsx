@@ -228,7 +228,7 @@ export function AdminSubscriptionsPage() {
       qc.invalidateQueries({ queryKey: ['admin-subscriptions'] });
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to create plan');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to create plan');
     },
   });
 
@@ -242,7 +242,7 @@ export function AdminSubscriptionsPage() {
       qc.invalidateQueries({ queryKey: ['admin-subscriptions'] });
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to delete plan');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to delete plan');
     },
   });
 
@@ -259,7 +259,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to toggle subscription status');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to toggle subscription status');
     },
   });
 
@@ -275,7 +275,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to update payment status');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to update payment status');
     },
   });
 
@@ -293,7 +293,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to update free days');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to update free days');
     },
   });
 
@@ -310,7 +310,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to update free trial settings');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to update free trial settings');
     },
   });
 
@@ -326,7 +326,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to delete subscription record');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to delete subscription record');
     },
   });
 
@@ -349,7 +349,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to assign plan');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to assign plan');
     },
   });
 
@@ -366,7 +366,7 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to approve free trial');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to approve free trial');
     },
   });
 
@@ -383,9 +383,20 @@ export function AdminSubscriptionsPage() {
       refetch();
     },
     onError: (err: any) => {
-      toast.error(err.response?.data?.message || 'Failed to reject trial request');
+      toast.error(err.response?.data?.error || err.response?.data?.message || 'Failed to reject trial request');
     },
   });
+
+  // Plan counts for the category tabs (same rules as the plan filter below)
+  const planCounts = useMemo(() => {
+    const plans = adminSubData?.plans || [];
+    const isEnterprise = (p: SubscriptionPlan) => p.name.toLowerCase().includes('enterprise');
+    return {
+      free: plans.filter((p) => p.price === 0).length,
+      paid: plans.filter((p) => p.price !== 0 && !isEnterprise(p)).length,
+      enterprise: plans.filter(isEnterprise).length,
+    };
+  }, [adminSubData?.plans]);
 
   // Pending Trial Requests Approval Queue
   const pendingTrialRequests = useMemo(() => {
@@ -1129,9 +1140,9 @@ export function AdminSubscriptionsPage() {
                 <div className="flex items-center gap-1.5 flex-wrap bg-muted/40 p-1.5 rounded-2xl border border-border">
                   {[
                     { id: 'ALL', label: `All Tiers (${adminSubData?.plans?.length || 0})` },
-                    { id: 'FREE', label: '🎁 Free Trials (3)' },
-                    { id: 'PAID', label: '💼 Paid Plans (3)' },
-                    { id: 'ENTERPRISE', label: '🏢 Enterprise (1)' },
+                    { id: 'FREE', label: `🎁 Free Trials (${planCounts.free})` },
+                    { id: 'PAID', label: `💼 Paid Plans (${planCounts.paid})` },
+                    { id: 'ENTERPRISE', label: `🏢 Enterprise (${planCounts.enterprise})` },
                   ].map((tab) => (
                     <button
                       key={tab.id}

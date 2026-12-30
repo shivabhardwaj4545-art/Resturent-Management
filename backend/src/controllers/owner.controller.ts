@@ -2584,6 +2584,7 @@ export async function getOwnerSubscription(req: AuthenticatedRequest, res: Respo
 
     const [plans, subscriptions] = await Promise.all([
       prisma.subscriptionPlan.findMany({
+        where: { archivedAt: null },
         orderBy: { price: 'asc' },
       }),
       prisma.restaurantSubscription.findMany({
@@ -2686,8 +2687,8 @@ export async function buyOwnerSubscription(req: AuthenticatedRequest, res: Respo
       throw new AppError('Plan ID is required to subscribe.', 400, 'BAD_REQUEST');
     }
 
-    const plan = await prisma.subscriptionPlan.findUnique({
-      where: { id: planId },
+    const plan = await prisma.subscriptionPlan.findFirst({
+      where: { id: planId, archivedAt: null },
     });
     if (!plan) {
       throw new AppError('Selected subscription plan not found.', 404, 'PLAN_NOT_FOUND');
@@ -2787,7 +2788,7 @@ export async function createOwnerSubscriptionOrder(req: AuthenticatedRequest, re
     const { planId, durationInDays = 30, customQuotas } = req.body;
 
     if (!planId) throw new AppError('Plan ID is required.', 400, 'BAD_REQUEST');
-    const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+    const plan = await prisma.subscriptionPlan.findFirst({ where: { id: planId, archivedAt: null } });
     if (!plan) throw new AppError('Plan not found.', 404, 'PLAN_NOT_FOUND');
 
     const pricing = getOwnerSubscriptionPricing(plan, durationInDays, customQuotas);
